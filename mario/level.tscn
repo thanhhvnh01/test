@@ -1,0 +1,151 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="PackedScene" path="res://mario/player.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://mario/block.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://mario/enemy.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://mario/coin.tscn" id="4"]
+
+[sub_resource type="RectangleShape2D" id="1"]
+size = Vector2(40, 240)
+
+[node name="Level" type="Node2D"]
+
+[node name="Sky" type="CanvasLayer" parent="."]
+layer = -10
+
+[node name="ColorRect" type="ColorRect" parent="Sky"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.45, 0.72, 0.98, 1)
+
+[node name="Blocks" type="Node2D" parent="."]
+
+[node name="Ground1" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(0, 552)
+size = Vector2(1100, 96)
+
+[node name="Ground2" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(1260, 552)
+size = Vector2(840, 96)
+
+[node name="Ground3" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(2300, 552)
+size = Vector2(1540, 96)
+
+[node name="WallLeft" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(-64, -2000)
+size = Vector2(64, 2648)
+
+[node name="WallRight" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(3840, -2000)
+size = Vector2(64, 2648)
+
+[node name="Pipe1" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(700, 472)
+size = Vector2(80, 80)
+color = Color(0.1, 0.55, 0.25, 1)
+top_color = Color(0.2, 0.75, 0.35, 1)
+
+[node name="Pipe2" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(1800, 432)
+size = Vector2(80, 120)
+color = Color(0.1, 0.55, 0.25, 1)
+top_color = Color(0.2, 0.75, 0.35, 1)
+
+[node name="Platform1" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(380, 420)
+size = Vector2(200, 32)
+
+[node name="Platform2" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(1400, 420)
+size = Vector2(160, 32)
+
+[node name="Platform3" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(1600, 300)
+size = Vector2(160, 32)
+
+[node name="Stair1" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(2900, 488)
+size = Vector2(64, 64)
+
+[node name="Stair2" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(2964, 424)
+size = Vector2(64, 128)
+
+[node name="Stair3" parent="Blocks" instance=ExtResource("2")]
+position = Vector2(3028, 360)
+size = Vector2(64, 192)
+
+[node name="Coins" type="Node2D" parent="."]
+
+[node name="Coin1" parent="Coins" instance=ExtResource("4")]
+position = Vector2(430, 380)
+
+[node name="Coin2" parent="Coins" instance=ExtResource("4")]
+position = Vector2(480, 380)
+
+[node name="Coin3" parent="Coins" instance=ExtResource("4")]
+position = Vector2(530, 380)
+
+[node name="Coin4" parent="Coins" instance=ExtResource("4")]
+position = Vector2(1180, 420)
+
+[node name="Coin5" parent="Coins" instance=ExtResource("4")]
+position = Vector2(1440, 380)
+
+[node name="Coin6" parent="Coins" instance=ExtResource("4")]
+position = Vector2(1520, 380)
+
+[node name="Coin7" parent="Coins" instance=ExtResource("4")]
+position = Vector2(1640, 260)
+
+[node name="Coin8" parent="Coins" instance=ExtResource("4")]
+position = Vector2(1720, 260)
+
+[node name="Coin9" parent="Coins" instance=ExtResource("4")]
+position = Vector2(2200, 420)
+
+[node name="Coin10" parent="Coins" instance=ExtResource("4")]
+position = Vector2(2420, 510)
+
+[node name="Coin11" parent="Coins" instance=ExtResource("4")]
+position = Vector2(2480, 510)
+
+[node name="Coin12" parent="Coins" instance=ExtResource("4")]
+position = Vector2(3060, 310)
+
+[node name="Enemies" type="Node2D" parent="."]
+
+[node name="Enemy1" parent="Enemies" instance=ExtResource("3")]
+position = Vector2(950, 530)
+
+[node name="Enemy2" parent="Enemies" instance=ExtResource("3")]
+position = Vector2(1550, 530)
+
+[node name="Enemy3" parent="Enemies" instance=ExtResource("3")]
+position = Vector2(2450, 530)
+
+[node name="Enemy4" parent="Enemies" instance=ExtResource("3")]
+position = Vector2(2750, 530)
+
+[node name="Goal" type="Area2D" parent="."]
+position = Vector2(3500, 432)
+collision_layer = 0
+collision_mask = 2
+
+[node name="Pole" type="Polygon2D" parent="Goal"]
+color = Color(0.95, 0.95, 0.95, 1)
+polygon = PackedVector2Array(-4, -120, 4, -120, 4, 120, -4, 120)
+
+[node name="Flag" type="Polygon2D" parent="Goal"]
+color = Color(0.9, 0.2, 0.2, 1)
+polygon = PackedVector2Array(4, -116, 72, -90, 4, -64)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Goal"]
+shape = SubResource("1")
+
+[node name="Player" parent="." instance=ExtResource("1")]
+position = Vector2(120, 500)
+
+[connection signal="body_entered" from="Goal" to="Player" method="win"]

@@ -1,0 +1,404 @@
+extends Node2D
+## Match flow, hit resolution, effects and camera.
+
+const Fighter := preload("res://kombat/fighter.gd")
+const Stage := preload("res://kombat/stage.gd")
+const Hud := preload("res://kombat/hud.gd")
+const Sfx := preload("res://kombat/sfx.gd")
+const PX := Fighter.PX
+const ZOOM := 3.0
+const HALF_WIDTH := 6.5
+const MAX_GAP := 9.4   # Both fighters always fit on screen.
+const BODY := 0.72
+const FINISH_TIME := 480.0
+const MODES := ["Đứng yên", "Đỡ đòn", "Đánh trả"]
+const KEYS := {
+	"k_left": [KEY_A, KEY_LEFT, JOY_BUTTON_DPAD_LEFT], "k_right": [KEY_D, KEY_RIGHT, JOY_BUTTON_DPAD_RIGHT],
+	"k_up": [KEY_W, KEY_UP, JOY_BUTTON_DPAD_UP], "k_down": [KEY_S, KEY_DOWN, JOY_BUTTON_DPAD_DOWN],
+	"k_U": [KEY_U, KEY_KP_4, JOY_BUTTON_X], "k_I": [KEY_I, KEY_KP_5, JOY_BUTTON_Y], "k_J": [KEY_J, KEY_KP_1, JOY_BUTTON_A],
+	"k_K": [KEY_K, KEY_KP_2, JOY_BUTTON_B], "k_block": [KEY_L, KEY_KP_3, JOY_BUTTON_RIGHT_SHOULDER],
+	"k_help": [KEY_TAB, KEY_F1, JOY_BUTTON_BACK], "k_mode": [KEY_T, KEY_F2, JOY_BUTTON_LEFT_SHOULDER], "k_reset": [KEY_R, KEY_F5, JOY_BUTTON_START],
+}
+
+static var dummy_mode := 0   # Kept between rounds.
+
+var p1: Fighter
+var dummy: Fighter
+var hud: Hud
+var sfx: Sfx
+var stage: Stage
+var camera := Camera2D.new()
+var phase := "intro"
+var phase_time := 0.0
+var hitstop := 0.0
+var slowmo := 0.0
+var trauma := 0.0
+var shot: Node2D
+var shot_dir := 1
+var shot_life := 0.0
+var bot_clock := 0
+## Tests replace this to script player one: returns [axis, buttons, guard].
+var player_input := _keyboard
+
+
+func _ready() -> void:
+	for action: String in KEYS:
+		if not InputMap.has_action(action):
+			InputMap.add_action(action)
+			for i in 2:
+				var key := InputEventKey.new()
+				key.physical_keycode = KEYS[action][i]
+				InputMap.action_add_event(action, key)
+			var pad := InputEventJoypadButton.new()
+			pad.button_index = KEYS[action][2]
+			InputMap.action_add_event(action, pad)
+	texture_filter = TEXTURE_FILTER_NEAREST
+	sfx = Sfx.new()
+	add_child(sfx)
+	stage = Stage.new()
+	add_child(stage)
+	p1 = Fighter.new()
+	dummy = Fighter.new()
+	for f: Fighter in [dummy, p1]:
+		f.arena = self
+		add_child(f)
+	p1.foe = dummy
+	dummy.foe = p1
+	p1.setup("tu_xeng", -1.6, 1)
+	dummy.setup("te_van", 1.6, -1)
+	add_child(camera)
+	camera.zoom = Vector2.ONE * ZOOM
+	camera.position = Vector2(0, -160)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	hud = Hud.new()
+	hud.arena = self
+	layer.add_child(hud)
+	hud.announce("%s VS %s" % [p1.display_name, dummy.display_name], Color("fff2c8"))
+	play("gong", -2.0)
+
+
+func _keyboard() -> Array:
+	var axis := Vector2i(int(Input.is_action_pressed("k_right")) - int(Input.is_action_pressed("k_left")),
+		int(Input.is_action_pressed("k_up")) - int(Input.is_action_pressed("k_down")))
+	var buttons := []
+	for b: String in ["U", "I", "J", "K"]:
+		if Input.is_action_just_pressed("k_" + b):
+			buttons.append(b)
+	return [axis, buttons, Input.is_action_pressed("k_block")]
+
+
+func controls_live() -> bool:
+	return phase in ["fight", "finish"]
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("k_help"):
+		hud.help.visible = not hud.help.visible
+	elif event.is_action_pressed("k_mode"):
+		dummy_mode = (dummy_mode + 1) % MODES.size()
+	elif event.is_action_pressed("k_reset"):
+		get_tree().reload_current_scene()
+
+
+func _physics_process(_delta: float) -> void:
+	if hud.help.visible:
+		return
+	var step := 1.0
+	if hitstop > 0.0:
+		hitstop -= 1.0
+		step = 0.0
+	elif slowmo > 0.0:
+		slowmo -= 1.0
+		step = 0.3
+	p1.read.callv(player_input.call())
+	dummy.read.callv(_bot())
+	phase_time += step
+	_flow()
+	if step > 0.0:
+		p1.tick(step)
+		dummy.tick(step)
+		_separate()
+		_leash()
+		for pair: Array in [[p1, dummy], [dummy, p1]]:
+			_try_hit(pair[0], pair[1])
+		_fly_shot(step)
+	_move_camera()
+
+
+func _set_phase(new_phase: String) -> void:
+	phase = new_phase
+	phase_time = 0.0
+
+
+func _flow() -> void:
+	match phase:
+		"intro":
+			if phase_time == 70.0:
+				hud.announce("ROUND 1")
+			elif phase_time >= 120.0:
+				hud.announce("FIGHT!", Color("ff4a2a"))
+				play("gong", 0.0, 1.3)
+				_set_phase("fight")
+		"fight":
+			if phase_time == 45.0:
+				hud.announcer.text = ""
+			if dummy.hp <= 0.0:
+				_set_phase("finish")
+				slowmo = 40.0
+				hud.announce("FINISH IT!", Color("ff2a2a"))
+				play("gong", 0.0, 0.7)
+			elif p1.hp <= 0.0:
+				_end("%s THẮNG" % dummy.display_name)
+		"finish":
+			if phase_time > FINISH_TIME:
+				dummy.play("down", 999)
+				_end("%s THẮNG" % p1.display_name)
+		"fatality":
+			_fatality()
+		"over":
+			if phase_time > 40.0 and p1.hp > 0.0 and p1.state == "idle" and dummy.hp <= 0.0:
+				p1.play("win", 0)
+
+
+func _end(text: String) -> void:
+	_set_phase("over")
+	hud.announce(text + "\n[R] đấu lại")
+
+
+func start_fatality(killer: Fighter) -> void:
+	killer.start_move("fatality")
+	killer.set_meta("from", killer.pos.x)
+	_set_phase("fatality")
+	hud.announce("")
+	hud.show_move("")
+
+
+func _fatality() -> void:
+	var t := p1.t
+	if t < 26.0:
+		if t >= 15.0:
+			p1.pos.x = lerpf(p1.get_meta("from"), dummy.pos.x, smoothstep(15.0, 26.0, t))
+	elif t < 88.0:
+		# The foe is dragged down by whatever digs below.
+		p1.pos.x = dummy.pos.x
+		if t >= 34.0:
+			dummy.buried = maxf(dummy.buried, lerpf(1.0, 82.0, clampf((t - 34.0) / 50.0, 0.0, 1.0)))
+			trauma = maxf(trauma, 0.12)
+			if fmod(t, 6.0) < 1.0:
+				burst(dummy.pos, "dirt", 10)
+				play("crunch", -4.0, 0.6)
+	elif t < 96.0:
+		dummy.buried = 82.0
+		p1.pos.x = clampf(dummy.pos.x - p1.facing * 1.5 * (t - 88.0) / 8.0, -HALF_WIDTH, HALF_WIDTH)
+	if t >= 96.0 and not p1.has_meta("out"):
+		p1.set_meta("out", true)
+		burst(p1.pos, "dirt", 40)
+		play("hit", 4.0, 0.7)
+		play("thud", 3.0)
+		trauma = 0.5
+		slowmo = 40.0
+		hud.announce("FATALITY", Color("e01818"))
+		play("gong", 3.0, 0.55)
+	elif t > 163.0 and not p1.has_meta("ate"):
+		p1.set_meta("ate", true)
+		play("crunch", 3.0)
+		burst(p1.pos + Vector2(p1.facing * 0.75, 1.25), "crumbs", 16)
+	elif t > 210.0:
+		_end("%s THẮNG" % p1.display_name)
+
+
+func _bot() -> Array:
+	bot_clock += 1
+	var gap := p1.pos.x - dummy.pos.x
+	if not controls_live() or dummy_mode == 0:
+		return [Vector2i.ZERO, [], false]
+	if dummy_mode == 1:
+		# Guards the height the player attacks from, except overheads.
+		var low: bool = p1.move.get("type", "") == "low"
+		return [Vector2i(0, -1 if low else 0), [], true]
+	if absf(gap) > 1.15:
+		return [Vector2i(int(signf(gap)), 0), [], false]
+	if bot_clock % 55 == 0:
+		return [Vector2i(0, -int(randf() < 0.3)), [["J", "K", "J"].pick_random()], false]
+	return [Vector2i.ZERO, [], false]
+
+
+func _separate() -> void:
+	if p1.move.has("ghost") or dummy.move.has("ghost") or absf(p1.pos.y - dummy.pos.y) > 1.1:
+		return
+	if p1.state == "down" or dummy.state == "down" or phase == "fatality" or dummy.buried > 0.0:
+		return
+	var gap := dummy.pos.x - p1.pos.x
+	var overlap := BODY - absf(gap)
+	if overlap <= 0.0:
+		return
+	var dir := signf(gap) if gap != 0.0 else float(p1.facing)
+	p1.pos.x -= dir * overlap / 2
+	dummy.pos.x += dir * overlap / 2
+	# A cornered fighter cannot give way, so the other one does.
+	for f: Fighter in [p1, dummy]:
+		f.pos.x = clampf(f.pos.x, -HALF_WIDTH, HALF_WIDTH)
+	if absf(dummy.pos.x - p1.pos.x) < BODY - 0.01:
+		if absf(dummy.pos.x) >= HALF_WIDTH:
+			p1.pos.x = dummy.pos.x - dir * BODY
+		else:
+			dummy.pos.x = p1.pos.x + dir * BODY
+
+
+## Stops whoever walks away once the screen is full.
+func _leash() -> void:
+	var extra := absf(p1.pos.x - dummy.pos.x) - MAX_GAP
+	if extra > 0.0:
+		var dir := signf(dummy.pos.x - p1.pos.x)
+		p1.pos.x += dir * extra / 2
+		dummy.pos.x -= dir * extra / 2
+
+
+func _try_hit(a: Fighter, b: Fighter) -> void:
+	if not a.attack_ready() or not b.can_be_hit():
+		return
+	var ahead := (b.pos.x - a.pos.x) * a.facing
+	var behind: float = -a.move.reach if a.move.has("ghost") or a.move.has("wide") else -0.3
+	var low: float = a.pos.y + a.move.y[0]
+	var high: float = a.pos.y + a.move.y[1]
+	if ahead > a.move.reach or ahead < behind or low > b.pos.y + b.height() or high < b.pos.y:
+		return
+	a.hit_index += 1
+	var point := Vector2(lerpf(a.pos.x, b.pos.x, 0.75), clampf((low + high) / 2, b.pos.y + 0.2, b.pos.y + 1.5))
+	_land(a, b, a.move, point, a.hit_index >= a.move.get("hits", 1))
+
+
+func _land(a: Fighter, b: Fighter, m: Dictionary, point: Vector2, last_hit: bool) -> void:
+	var result := b.receive(m, a, last_hit)
+	if result == "blocked":
+		burst(point, "sparks", 8)
+		play("clang", -4.0, randf_range(0.95, 1.1))
+		hitstop = 4.0
+		return
+	var heavy := m.has("heavy")
+	burst(point, "sparks", 22 if heavy else 12)
+	burst(point, b.kit.chips, 26 if heavy else 12)
+	_flash(point, 2 if heavy else 1)
+	play("slash" if m.has("cut") else "hit", 2.0 if heavy else 0.0, randf_range(0.92, 1.08))
+	hitstop = 9.0 if heavy else 5.0
+	shake(0.22 if heavy else 0.08)
+	if b.combo > 1 and b == dummy:
+		hud.show_combo(b.combo, b.combo_damage)
+	if phase == "finish" and phase_time > 1.0:
+		slowmo = 45.0
+		_end("%s THẮNG" % p1.display_name)
+
+
+func throw_shot(thrower: Fighter) -> void:
+	thrower.shot_out = true
+	shot = Node2D.new()
+	shot.set_meta("owner", thrower)
+	var look := AnimatedSprite2D.new()
+	look.sprite_frames = thrower.sprite.sprite_frames
+	look.centered = false
+	look.offset = thrower.sprite.offset + Vector2(0, thrower.move.shot_height)
+	look.play(thrower.move.shot)
+	shot.add_child(look)
+	add_child(shot)
+	shot_dir = thrower.facing
+	shot.scale.x = shot_dir
+	shot.position = Vector2(thrower.pos.x + shot_dir * 1.2, -1.0) * PX
+	shot_life = 0.0
+	play("whoosh", 2.0, 0.6)
+
+
+func _fly_shot(step: float) -> void:
+	if not shot:
+		return
+	var thrower: Fighter = shot.get_meta("owner")
+	var target := thrower.foe
+	shot_life += step
+	shot.position.x += shot_dir * 8.5 * PX * step / 60.0
+	if thrower.kit.moves.throw.has("spin"):
+		# Quarter turns keep the pixels square.
+		shot.rotation = floorf(shot_life / 5.0) * PI / 2 * shot_dir
+	var at := Vector2(shot.position.x, -shot.position.y) / PX
+	var hit: bool = absf(at.x - target.pos.x) < 0.45 and target.can_be_hit() \
+		and at.y < target.pos.y + target.height() and at.y > target.pos.y - 0.1
+	if hit:
+		_land(thrower, target, thrower.kit.moves.throw, at, true)
+	if hit or shot_life > 75.0:
+		shot.queue_free()
+		shot = null
+		thrower.shot_out = false
+
+
+func show_move(who: Fighter, text: String) -> void:
+	if who == p1:
+		hud.show_move(text)
+
+
+func play(id: String, db := 0.0, pitch := 1.0) -> void:
+	sfx.play(id, db, pitch)
+
+
+func shake(amount: float) -> void:
+	trauma = maxf(trauma, amount)
+
+
+func dust(at: Vector2) -> void:
+	burst(at + Vector2(0, 0.05), "dust", 9)
+
+
+## at is in metres, y up.
+func burst(at: Vector2, kind: String, amount: int) -> void:
+	# [colors, largest pixel, speed, gravity, lifetime]
+	var look: Array = {
+		"sparks": [["fff6c8", "ffc04a", "ff7a2a"], 2.0, 170.0, 200.0, 0.3], "crumbs": [["f7c777", "d98e3f", "96551f"], 2.0, 70.0, 260.0, 0.6],
+		"fur": [["8d7b98", "5f5070", "3d3350"], 2.0, 95.0, 220.0, 0.6], "scale": [["e8a05a", "b8682f", "74381f"], 3.0, 105.0, 260.0, 0.7],
+		"dirt": [["a5835a", "7a5a3c", "4d3828"], 3.0, 110.0, 300.0, 0.6], "dust": [["8d8399", "6d627d"], 3.0, 32.0, -20.0, 0.4],
+	}[kind]
+	var p := CPUParticles2D.new()
+	var colors := Gradient.new()
+	colors.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
+	colors.offsets = range(look[0].size()).map(func(i: int) -> float: return float(i) / look[0].size())
+	colors.colors = look[0].map(func(c: String) -> Color: return Color(c))
+	p.color_initial_ramp = colors
+	p.amount = amount
+	p.one_shot = true
+	p.explosiveness = 1.0
+	p.lifetime = look[4]
+	p.direction = Vector2.UP
+	p.spread = 90.0
+	p.initial_velocity_min = look[2] * 0.3
+	p.initial_velocity_max = look[2]
+	p.gravity = Vector2(0, look[3])
+	p.scale_amount_min = 1.0
+	p.scale_amount_max = look[1]
+	p.position = Vector2(at.x, -at.y) * PX
+	p.finished.connect(p.queue_free)
+	add_child(p)
+	p.emitting = true
+
+
+func _flash(at: Vector2, size: int) -> void:
+	var spark := Sprite2D.new()
+	spark.texture = load("res://kombat/art/spark.png")
+	spark.hframes = 4
+	spark.scale = Vector2.ONE * size
+	spark.position = (Vector2(at.x, -at.y) * PX).round()
+	add_child(spark)
+	var tween := create_tween()
+	tween.tween_property(spark, "frame", 3, 0.15)
+	tween.tween_callback(spark.queue_free)
+
+
+func _move_camera() -> void:
+	var top := maxf(p1.pos.y, dummy.pos.y)
+	var target := Vector2((p1.pos.x + dummy.pos.x) / 2, 1.8 + top * 0.35)
+	var zoom := ZOOM
+	if phase == "fatality" or (phase == "over" and p1.state == "win"):
+		target = Vector2(p1.pos.x, 1.35)
+		zoom = ZOOM + 1.0
+	var speed := 0.035 if phase == "intro" else 0.12
+	camera.zoom = camera.zoom.lerp(Vector2.ONE * zoom, speed)
+	camera.position = camera.position.lerp(Vector2(target.x, -target.y) * PX, speed)
+	trauma = maxf(0.0, trauma - 0.018)
+	camera.offset = (Vector2(randf_range(-1, 1), randf_range(-1, 1)) * trauma * 14.0).round()
+	stage.scroll(camera.position.x)

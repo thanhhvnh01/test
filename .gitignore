@@ -1,0 +1,11 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Python
+__pycache__/
+
+# Rebuildable or superseded sprite output (kombat/art holds what the game uses)
+/art/*/v*/
+/art/tu_xeng_godot/
+/art/te_van/doctor.json
