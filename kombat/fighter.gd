@@ -9,6 +9,8 @@ const GRAVITY := 21.0
 const WALK := 2.7
 const WALK_BACK := 2.1
 const JUMP_SPEED := 7.6
+const SPRINT := 7.0
+const SPRINT_MIN := 13.0   # Frames a quick double tap lasts.
 const BUFFER := 9
 const MAX_RAGE := 100.0
 const BEAST_TIME := 900.0   # Frames a full gauge lasts.
@@ -38,6 +40,7 @@ var vel := Vector2.ZERO
 var move := {}
 var move_id := ""
 var hit_index := 0
+var landed := false   # The current attack touched the foe.
 var combo := 0        # Hits taken in a row.
 var combo_damage := 0.0
 var heals := 3
@@ -111,6 +114,11 @@ func _tap(token: String) -> void:
 	taps.append([token, clock])
 	if taps.size() > 6:
 		taps.pop_front()
+	if token == "D" and state in NEUTRAL and arena.controls_live() and _did("DDD"):
+		# Triple crouch: a gleam says the kick is ready.
+		flash = 3.0
+		arena.dust(pos)
+		arena.play("whoosh", -2.0, 0.6)
 
 
 func _did(seq: String) -> bool:
@@ -156,18 +164,15 @@ func tick(step: float) -> void:
 		"jump":
 			_fly(dt)
 			if state == "jump":
-				for b: String in ["U", "I", "J", "K"]:
+				for b: String in kit.stand:
 					if _take(b):
 						start_move(kit.air)
 						break
-		"dash_step":
-			pos.x += vel.x * dt
-			if t >= duration:
-				_to_idle()
-			elif vel.x * facing > 0:
-				_attacks()
+		"sprint":
+			_sprint(step, dt)
 		"attack":
-			_attack(step, dt)
+			if not _cancel():
+				_attack(step, dt)
 		"hit", "guard":
 			_slide(dt)
 			if absf(vel.x) > 1.5 and fmod(t, 5.0) < step:
@@ -220,10 +225,7 @@ func _neutral(dt: float) -> void:
 		state = "block"
 		return
 	if axis.y > 0:
-		vel = Vector2(axis.x * 3.3, JUMP_SPEED)
-		_enter("jump")
-		pos.y = 0.001
-		arena.play("whoosh", -8.0, 0.7)
+		_jump(axis.x * 3.3)
 		return
 	if axis.y < 0:
 		state = "crouch"
@@ -232,14 +234,54 @@ func _neutral(dt: float) -> void:
 	for dir: String in ["F", "B"]:
 		if _did(dir + dir) and clock - taps[-2][1] < 16:
 			taps.clear()
-			vel.x = facing * (7.5 if dir == "F" else -6.0)
-			play("dash_step", 13)
+			facing *= 1 if dir == "F" else -1   # Running away turns the back.
+			vel = Vector2(facing * SPRINT, 0)
+			play("sprint", SPRINT_MIN)
 			arena.dust(pos)
 			arena.play("whoosh", -6.0, 1.2)
 			return
 	if axis.x != 0:
 		var speed := WALK if axis.x == facing else WALK_BACK
 		pos.x += axis.x * speed * dt
+
+
+## Runs for as long as the direction is held.
+func _sprint(step: float, dt: float) -> void:
+	pos.x += vel.x * dt
+	var gap: float = (foe.pos.x - pos.x) * facing
+	if fmod(t, 12.0) < step:
+		arena.dust(pos)
+	if not arena.controls_live():
+		_to_idle()
+	elif gap > 0.0 and _attacks():
+		return
+	elif axis.y > 0:
+		_jump(facing * 5.0)
+	elif (t >= duration and axis.x != facing) or guarding or axis.y < 0 or absf(pos.x) >= arena.HALF_WIDTH \
+			or (gap > 0.0 and gap < arena.BODY + 0.1) or gap < 0.1 - arena.MAX_GAP:
+		_to_idle()
+
+
+func _jump(speed: float) -> void:
+	vel = Vector2(speed, JUMP_SPEED)
+	_enter("jump")
+	pos.y = 0.001
+	arena.play("whoosh", -8.0, 0.7)
+
+
+## Drops the attack before it connects. Once it has touched the foe only chains go on, or jabs would never end.
+func _cancel() -> bool:
+	if landed or move_id == "fatality" or not can_be_hit() or not _take("O"):
+		return false
+	arena.play("whoosh", -4.0, 1.6)
+	if airborne():
+		play("jump", 0)
+		t = (JUMP_SPEED - vel.y) / GRAVITY * 60.0
+	else:
+		arena.dust(pos)
+		landing = 6.0
+		_to_idle()
+	return true
 
 
 func _attacks() -> bool:
@@ -265,6 +307,8 @@ func _attacks() -> bool:
 func start_move(id: String) -> void:
 	move = kit.moves[id]
 	hit_index = 0
+	landed = false
+	pressed.erase("O")
 	var active := move
 	play("attack", move.get("length", _length(move.clip) / move.get("rate", 1.0)))
 	move = active
@@ -448,8 +492,11 @@ func _animate(step: float, speed: float) -> void:
 		"jump":
 			# Skips the crouched take-off and landing drawings.
 			_show("jump", 4.0 + 19.0 * clampf(t / (JUMP_SPEED * 2.0 / GRAVITY * 60.0), 0.0, 1.0))
-		"dash_step":
-			_show("dash", t)
+		"sprint":
+			if t < 5.0:
+				_show("dash", t)
+			else:
+				_stride("run", speed, step, 2.0)
 		"hit":
 			_show(reaction, t / duration * _length(reaction))
 		"air_hit":
@@ -472,10 +519,7 @@ func _animate(step: float, speed: float) -> void:
 			if landing > 0.0 and state == "idle":
 				_show("crouch", 3.0 if landing > 3.0 else 0.0)
 			elif absf(speed) > 0.3:
-				# Distance drives the cycle, so feet do not slide.
-				var cycle := _length("walk")
-				walk_clock = fposmod(walk_clock + speed * step / 60.0 / kit.stride * cycle, cycle)
-				_show("walk", walk_clock)
+				_stride("walk", speed, step, 1.0)
 			else:
 				_show("idle", fmod(life * 60.0, _length("idle")))
 	if state == "dizzy" and buried > 0.0 and buried >= 80.0:
@@ -513,6 +557,13 @@ func _fatality_clip() -> void:
 		_show("win", fmod(t, _length("win")))
 	else:
 		_show("eat", t - 150.0)
+
+
+## Distance drives the cycle, so feet do not slide. longer = stride length compared with a walk.
+func _stride(clip: String, speed: float, step: float, longer: float) -> void:
+	var cycle := _length(clip)
+	walk_clock = fposmod(walk_clock + speed * step / 60.0 / (kit.stride * longer) * cycle, cycle)
+	_show(clip, walk_clock)
 
 
 ## Shows the drawing that belongs to this moment of a clip, in 1/60 s.

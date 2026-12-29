@@ -1,6 +1,6 @@
 extends SceneTree
 ## Rules check: godot --headless --fixed-fps 60 --quit-after 6000 --path . --script res://kombat/test_kombat.gd -- [part]
-## Parts (combo, specials, guard, finish, bot, beast) are independent; no part runs them all.
+## Parts (combo, specials, guard, finish, bot, beast, actions) are independent; no part runs them all.
 
 var failed := false
 var arena: Node
@@ -64,7 +64,7 @@ func enter(keys: String) -> void:
 
 func run() -> void:
 	var wanted := OS.get_cmdline_user_args()
-	for part: String in ["combo", "specials", "guard", "finish", "bot", "beast"]:
+	for part: String in ["combo", "specials", "guard", "finish", "bot", "beast", "actions"]:
 		if wanted.is_empty() or part in wanted:
 			await call("_" + part)
 	quit(int(failed))
@@ -80,7 +80,7 @@ func _combo() -> void:
 		check(kit.moves.values().all(func(m: Dictionary) -> bool: return clips.has_animation(m.clip)), skin + " moves have clips")
 		var strikes: Dictionary = arena.Fighter.Moves.STRIKES[skin]
 		check(kit.moves.values().all(func(m: Dictionary) -> bool: return m.ac == 0 or absf(m.su * m.get("rate", 1.0) - strikes[m.clip]) < 0.75), skin + " hits land on the strike drawing")
-	check(["idle", "walk", "dash", "jump", "crouch", "crouch_guard", "guard", "hurt", "gut", "knockdown", "get_up", "win"].all(func(c: String) -> bool: return p1.sprite.sprite_frames.has_animation(c) and dummy.sprite.sprite_frames.has_animation(c)), "every state has a clip")
+	check(["idle", "walk", "dash", "run", "jump", "crouch", "crouch_guard", "guard", "hurt", "gut", "knockdown", "get_up", "win"].all(func(c: String) -> bool: return p1.sprite.sprite_frames.has_animation(c) and dummy.sprite.sprite_frames.has_animation(c)), "every state has a clip")
 	await reset(1.9)
 	buttons = ["U"]
 	await frames(20)
@@ -224,6 +224,81 @@ func _beast() -> void:
 	check(arena.phase == "fatality" and p1.kit.has("human"), "finisher is done by the beast")
 	await frames(150)
 	check(arena.hud.announcer.text == "FATALITY", "human can finish too")
+
+
+func _actions() -> void:
+	await reset(6.0, "tu_nguoi")
+	check(arena.BUTTONS.values().all(func(a: String) -> bool: return InputMap.has_action(a)), "every button has an input action")
+	var from: float = p1.pos.x
+	await enter("F")
+	axis = Vector2i(1, 0)
+	await frames(30)
+	check(p1.state == "sprint" and p1.pos.x > from + 2.5, "double tap and hold sprints")
+	axis = Vector2i.ZERO
+	await frames(3)
+	check(p1.state == "idle", "letting go ends the sprint")
+	from = p1.pos.x
+	await enter("B")
+	axis = Vector2i(-1, 0)
+	await frames(20)
+	check(p1.state == "sprint" and p1.facing == -1 and p1.pos.x < from - 1.0, "sprints away too")
+	axis = Vector2i.ZERO
+	await frames(20)
+	check(p1.facing == 1, "faces the foe again afterwards")
+	await reset(1.4, "tu_nguoi")
+	await enter("F")
+	axis = Vector2i(1, 0)
+	await frames(2)
+	from = dummy.pos.x
+	var ran := 0
+	while p1.state == "sprint" and ran < 60:
+		await frames(1)
+		ran += 1
+	check(ran > 0 and ran < 60 and dummy.pos.x - from < 0.1, "a sprint stops at the foe without shoving")
+
+	await reset(1.3, "tu_nguoi")
+	buttons = ["I"]
+	await frames(6)
+	check(p1.state == "attack", "heavy starts")
+	buttons = ["O"]
+	await frames(2)
+	check(p1.state == "idle", "cancel drops the attack")
+	await frames(20)
+	check(dummy.hp == 100.0, "a cancelled attack does not hit")
+	buttons = ["U"]
+	while arena.hitstop <= 0.0:
+		await frames(1)
+	buttons = ["O"]
+	await frames(9)
+	check(p1.state == "attack", "no cancel once the blow has landed")
+	await reset(3.0, "tu_nguoi")
+	axis = Vector2i(0, 1)
+	await frames(3)
+	axis = Vector2i.ZERO
+	await frames(5)
+	buttons = ["U"]
+	await frames(3)
+	check(p1.state == "attack" and p1.airborne(), "air attack starts")
+	buttons = ["O"]
+	await frames(2)
+	check(p1.state == "jump", "air cancel goes back to the jump")
+	await frames(60)
+	check(p1.state == "idle", "and lands")
+
+	for form: String in ["tu_nguoi", "tu_xeng"]:
+		await reset(1.6, form)
+		await enter("DDDK")
+		check(p1.move_id == "drop_kick", form + " triple crouch and kick")
+		await frames(40)
+		check(dummy.hp < 90.0, form + " drop kick hits")
+	await reset(1.4)
+	dummy.start_move("drop_kick")
+	await frames(40)
+	check(p1.hp < 90.0, "foe knows the drop kick")
+	await reset(1.6)
+	buttons = ["H"]
+	await frames(2)
+	check(p1.move_id == "double_rake", "beast button attacks in beast form")
 
 
 func _bot() -> void:

@@ -14,12 +14,14 @@ const FINISH_TIME := 480.0
 const MODES := ["Đứng yên", "Đỡ đòn", "Đánh trả"]
 const KEYS := {
 	"k_left": [KEY_A, KEY_LEFT, JOY_BUTTON_DPAD_LEFT], "k_right": [KEY_D, KEY_RIGHT, JOY_BUTTON_DPAD_RIGHT],
-	"k_up": [KEY_W, KEY_UP, JOY_BUTTON_DPAD_UP], "k_down": [KEY_S, KEY_DOWN, JOY_BUTTON_DPAD_DOWN],
-	"k_U": [KEY_U, KEY_KP_4, JOY_BUTTON_X], "k_I": [KEY_I, KEY_KP_5, JOY_BUTTON_Y], "k_J": [KEY_J, KEY_KP_1, JOY_BUTTON_A],
-	"k_K": [KEY_K, KEY_KP_2, JOY_BUTTON_B], "k_block": [KEY_L, KEY_KP_3, JOY_BUTTON_RIGHT_SHOULDER],
-	"k_H": [KEY_H, KEY_KP_0, JOY_BUTTON_RIGHT_STICK],
+	"k_jump": [KEY_W, KEY_UP, JOY_BUTTON_DPAD_UP], "k_crouch": [KEY_S, KEY_DOWN, JOY_BUTTON_DPAD_DOWN],
+	"k_punch": [KEY_U, KEY_KP_4, JOY_BUTTON_X], "k_heavy": [KEY_I, KEY_KP_5, JOY_BUTTON_Y], "k_cross": [KEY_J, KEY_KP_1, JOY_BUTTON_A],
+	"k_kick": [KEY_K, KEY_KP_2, JOY_BUTTON_B], "k_cancel": [KEY_O, KEY_KP_6, JOY_BUTTON_LEFT_STICK], "k_block": [KEY_L, KEY_KP_3, JOY_BUTTON_RIGHT_SHOULDER],
+	"k_beast": [KEY_H, KEY_KP_0, JOY_BUTTON_RIGHT_STICK],
 	"k_help": [KEY_TAB, KEY_F1, JOY_BUTTON_BACK], "k_mode": [KEY_T, KEY_F2, JOY_BUTTON_LEFT_SHOULDER], "k_reset": [KEY_R, KEY_F5, JOY_BUTTON_START],
 }
+## Button letters used by the move lists.
+const BUTTONS := {"U": "k_punch", "I": "k_heavy", "J": "k_cross", "K": "k_kick", "H": "k_beast", "O": "k_cancel"}
 
 static var dummy_mode := 0   # Kept between rounds.
 
@@ -83,10 +85,10 @@ func _ready() -> void:
 
 func _keyboard() -> Array:
 	var axis := Vector2i(int(Input.is_action_pressed("k_right")) - int(Input.is_action_pressed("k_left")),
-		int(Input.is_action_pressed("k_up")) - int(Input.is_action_pressed("k_down")))
+		int(Input.is_action_pressed("k_jump")) - int(Input.is_action_pressed("k_crouch")))
 	var buttons := []
-	for b: String in ["U", "I", "J", "K", "H"]:
-		if Input.is_action_just_pressed("k_" + b):
+	for b: String in BUTTONS:
+		if Input.is_action_just_pressed(BUTTONS[b]):
 			buttons.append(b)
 	return [axis, buttons, Input.is_action_pressed("k_block")]
 
@@ -285,6 +287,7 @@ func _try_hit(a: Fighter, b: Fighter) -> void:
 	if ahead > a.move.reach or ahead < behind or low > b.pos.y + b.height() or high < b.pos.y:
 		return
 	a.hit_index += 1
+	a.landed = true
 	var point := Vector2(lerpf(a.pos.x, b.pos.x, 0.75), clampf((low + high) / 2, b.pos.y + 0.2, b.pos.y + 1.5))
 	_land(a, b, a.move, point, a.hit_index >= a.move.get("hits", 1))
 

@@ -79,6 +79,8 @@ def clips():
         "guard": (False, [(2, mix({}, GUARD, .6)), (8, GUARD)], {}),
         "crouch_guard": (False, [(8, dict(CROUCH, head=8, nh=(13, 4), fh=(15, 7)))], {}),
         "eat": (False, [(12, CHEW), (8, BITE), (7, CHEW), (8, BITE), (7, CHEW), (8, BITE), (10, {})], {}),
+        "run": (True, [(3, p) for p in loop(8, lambda t: base.run(t, 14.5, 11, 8, lean=40, head=20, tail=195))], {0: "step_r", 4: "step_l"}),
+        "drop_kick": base.drop_kick(CROUCH, 17),
         "dash": (False, [(4, DASH), (9, dict(DASH, wave=-20))], {}),
         "jump": (False, [(4, CROUCH), (6, dict(AIR, nf=(-4, 6), ff=(5, 6))), (8, AIR), (6, dict(AIR, nh=(4, 12), fh=(9, 13), nf=(-6, 7), ff=(7, 8))), (5, CROUCH)], {}),
         "claw_jab": (False, [(3, JAB0), (2, mix(JAB0, JAB, .6)), (4, JAB), (4, mix(JAB, {}, .5)), (4, {})], {2: "hit"}),
@@ -110,6 +112,6 @@ def rock(i):
 
 
 base.body, base.clips, base.shard, base.PROJECTILE = body, clips, rock, "rock_projectile"
-base.AIRBORNE = {"jump", "air_claw", "rising_shovel", "drill_rush", "burrow_ambush", "knockdown", "rock_projectile"}
+base.AIRBORNE = {"jump", "run", "drop_kick", "air_claw", "rising_shovel", "drill_rush", "burrow_ambush", "knockdown", "rock_projectile"}
 if __name__ == "__main__":
     base.main(Path(sys.argv[1]))

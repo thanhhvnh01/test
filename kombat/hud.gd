@@ -1,15 +1,17 @@
 extends Control
 ## Health bars, combo counter, announcer text and the move list.
 
-const HELP := """[b]ĐÒN THƯỜNG[/b]
-U  Đâm / cào nhanh       I  Bổ mạnh (phá đỡ ngồi)
-J  Chém / cào chéo        K  Đá ngang / húc đầu
-↓+I  Hất tung   ↓+U J K  Đánh thấp
-Trên không: U I J K
-[b]COMBO[/b] (cả hai dạng)
+const HELP := """[b]HÀNH ĐỘNG[/b]
+A D  Di chuyển    W  Nhảy    S  Ngồi    L  Đỡ
+U  Đấm    K  Đá    I  Đòn mạnh    J  Đòn chéo
+H  Hóa thú khi thanh đầy; đang là thú: đòn thú
+O  Hủy đòn (trước khi chạm đối thủ)
+A A / D D giữ   Chạy nhanh
+[b]ĐÒN CHUNG[/b]
+↓ ↓ ↓ K   Song Phi Cước
+↓+I  Hất tung    ↓+U J K  Đánh thấp
+[b]COMBO[/b]
 U U I      U U K      J I      J K
-[b]HÓA THÚ[/b]
-H khi thanh thú đầy. Đánh hoặc bị đánh để nạp.
 [b]TUYỆT CHIÊU[/b] (→ là hướng về đối thủ)
 ↓ → J   Phi Dao / Ném Đá
 ↓ ↓ J   Ăn Bánh Mì (hồi 12 máu, 3 lần)
@@ -109,7 +111,7 @@ func _process(delta: float) -> void:
 		var fighter: Node = [arena.p1, arena.dummy][i]
 		if fighter.state in ["idle", "down", "dizzy", "block", "crouch", "attack"] or fighter.hp > lag[i]:
 			lag[i] = move_toward(lag[i], fighter.hp, delta * 60.0)
-	status.text = "WASD/mũi tên: di chuyển   U I J K: đánh   L: đỡ   H: hóa thú   |   TAB: chiêu thức   T: đối thủ [%s]   R: đấu lại" % arena.MODES[arena.dummy_mode]
+	status.text = "WASD/mũi tên: di chuyển   U: đấm   K: đá   I J: đòn khác   L: đỡ   H: thú   O: hủy đòn   |   TAB: chiêu thức   T: đối thủ [%s]   R: đấu lại" % arena.MODES[arena.dummy_mode]
 	queue_redraw()
 
 

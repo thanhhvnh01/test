@@ -159,6 +159,8 @@ def clips():
         "crouch": (False, [(3, mix({}, CROUCH, .5)), (8, CROUCH)], {}),
         "guard": (False, [(2, mix({}, GUARD, .6)), (8, GUARD)], {}),
         "crouch_guard": (False, [(8, dict(CROUCH, lean=26, nh=(8, 3), fh=(10, 5), head=8))], {}),
+        "run": (True, [(3, p) for p in loop(8, lambda t: base.run(t, 21, 15, 13, lean=44, head=22, nh=(-10, -2 + math.sin(t)), fh=(-6, -4 - math.sin(t))))], {0: "step_r", 4: "step_l"}),
+        "drop_kick": base.drop_kick(CROUCH, 22),
         "dash": (False, [(4, DASH), (9, dict(DASH, wave=-20))], {}),
         "jump": (False, [(4, CROUCH), (6, dict(AIR, nf=(-4, 6), ff=(5, 7))), (8, AIR), (6, dict(AIR, nh=(3, 6), fh=(8, 8), nf=(-6, 7), ff=(7, 9))), (5, CROUCH)], {}),
         "stab": (False, [(3, STAB0), (2, mix(STAB0, STAB, .6)), (4, STAB), (4, mix(STAB, {}, .5)), (4, {})], {2: "hit"}),
@@ -189,6 +191,6 @@ def knife(i):
 
 base.body, base.clips, base.shard, base.PROJECTILE = body, clips, knife, "knife_projectile"
 base.NO_ENTRY.add("dive")
-base.AIRBORNE = {"jump", "dive", "rise", "knockdown", "knife_projectile"}
+base.AIRBORNE = {"jump", "run", "drop_kick", "dive", "rise", "knockdown", "knife_projectile"}
 if __name__ == "__main__":
     base.main(Path(sys.argv[1]))

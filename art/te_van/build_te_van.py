@@ -268,6 +268,27 @@ def loop(n, fn):
     return [fn(i / n * math.tau) for i in range(n)]
 
 
+def run(t, y, stride, lift, **pose):
+    """Sprint cycle: short ground contact, heel kicked up behind, both feet off the ground between steps."""
+    def foot(ph):
+        u = (ph / math.tau) % 1
+        if u < .36:
+            return (stride * (1 - 2 * u / .36), 4), -30 * max(0, u - .22) / .14
+        v = (u - .36) / .64
+        x = -stride - 3 * math.sin(math.pi * min(1, v * 2)) + 2 * stride * v * v * (3 - 2 * v)
+        return (x, 4 + lift * math.sin(math.pi * v ** .8)), -75 * math.sin(math.pi * v ** .7)
+    (nf, nr), (ff, fr) = foot(t), foot(t + math.pi)
+    return dict(dict(y=y + 1.6 * math.sin(2 * t - 1), nf=nf, nr=nr, ff=ff, fr=fr, wave=-12 + 8 * math.sin(t),
+                     nh=(2 - 10 * math.cos(t), -4), fh=(6 + 9 * math.cos(t), -2)), **pose)
+
+
+def drop_kick(crouch, y):
+    """The kick every fighter knows: both feet, body flat in the air."""
+    kick = dict(x=6, y=y + 5, lean=-64, head=26, nf=(30, y + 7), ff=(28, y + 2), nr=62, fr=55, nh=(-5, 5), fh=(3, 8), wave=-15)
+    coil = dict(crouch, x=-4, lean=crouch["lean"] + 14, nh=(-7, -4), fh=(-2, -6))
+    return False, [(6, coil), (2, mix(coil, kick, .6)), (8, kick), (6, crouch), (5, {})], {2: "hit"}
+
+
 def walk(t):
     def foot(ph):
         u = (ph / math.tau) % 1
@@ -320,6 +341,8 @@ def clips():
         "crouch": (False, [(3, mix({}, CROUCH, .5)), (8, CROUCH)], {}),
         "guard": (False, [(2, mix({}, GUARD, .6)), (8, GUARD)], {}),
         "crouch_guard": (False, [(8, dict(CROUCH, head=0, nh=(12, 3), fh=(15, 6), curl=-12))], {}),
+        "run": (True, [(3, p) for p in loop(8, lambda t: run(t, 18.5, 13, 11, lean=34, head=16, tail=196, curl=-4))], {0: "step_r", 4: "step_l"}),
+        "drop_kick": drop_kick(CROUCH, 20),
         "dash": (False, [(4, DASH), (9, dict(DASH, wave=-20))], {}),
         "jump": (False, [(4, CROUCH), (6, dict(AIR, ff=(5, 6), nf=(-5, 5))), (8, AIR), (6, dict(AIR, wave=25, nf=(-7, 7), ff=(7, 8))), (5, CROUCH)], {}),
         "jab": (False, [(3, JAB0), (2, mix(JAB0, JAB, .6)), (4, JAB), (4, mix(JAB, {}, .5)), (4, {})], {2: "hit"}),
@@ -350,7 +373,7 @@ def shard(i):
     return c.finish()
 
 
-AIRBORNE = {"jump", "air_heel", "shell_roll", "drill_burst", "rising_scale", "knockdown", "shard_projectile"}
+AIRBORNE = {"jump", "run", "drop_kick", "air_heel", "shell_roll", "drill_burst", "rising_scale", "knockdown", "shard_projectile"}
 PROJECTILE = "shard_projectile"
 
 
