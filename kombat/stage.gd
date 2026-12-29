@@ -11,9 +11,12 @@ var time := 0.0
 func _ready() -> void:
 	_layer("sky", 34.0, 0.85)
 	var temple := _layer("temple", -24.0, 0.35)
+	# Cooler, darker backdrop so the fighters stand out.
+	temple.get_child(0).modulate = Color(0.6, 0.58, 0.74)
 	_fire(temple, Vector2(0, -62), Vector2(22, 3), 40, 46.0)
 	_glow(temple, Vector2(0, -80), 2.6)
 	var ground := _layer("floor", 236.0, 0.0)
+	ground.get_child(0).modulate = Color(0.86, 0.84, 0.95)
 	for x: float in [-250, -112, 112, 250]:
 		var brazier := Sprite2D.new()
 		brazier.texture = load(ART + "brazier.png")

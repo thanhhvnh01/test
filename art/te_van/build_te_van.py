@@ -2,6 +2,7 @@
 Usage: python build_te_van.py <new output dir>
 Pose units: x forward, y up from the ground, angles in degrees."""
 import json, math, sys
+from multiprocessing import Pool
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
@@ -56,8 +57,12 @@ class Canvas:
         if line:
             self.px[grow(m) & ~m & (self.px[..., 3] > 0)] = dark
         self.px[m] = mid
-        self.px[m & ~shift(m, -2, -2)] = dark
-        self.px[m & ~shift(m, 1, 2)] = light
+        # Bigger forms get a deeper shadow; its edge is dithered so the volume reads as round.
+        deep = max(1, round(math.sqrt(m.sum()) * .16))
+        core, soft = m & ~shift(m, -deep, -deep), m & ~shift(m, -deep - 1, -deep - 2)
+        checker = np.indices(m.shape).sum(0) % 2 == 0
+        self.px[core | (soft & checker & (deep > 2))] = dark
+        self.px[m & ~shift(m, 1, 2) & ~core] = light
 
     def dot(self, x, y, color, w=1, h=1):
         cx, cy = self.pt(x, y)
@@ -190,6 +195,75 @@ def mix(a, b, t):
     return {**a, **{k: lerp(a[k], b[k]) for k in STANCE}}
 
 
+NO_ENTRY = {"hurt", "gut", "knockdown", "get_up", "air_heel", "air_claw"}     # do not start from the idle stance
+
+
+def animate(name, is_loop, keys, events):
+    """Turns key poses into eased frames. Clip length and event times stay exactly as authored.
+    Before a strike (a key under 4 ticks) the body keeps winding up; after it, it overshoots and settles."""
+    extras = lambda p: {k: v for k, v in p.items() if k not in STANCE}
+    out, at = [], {}
+    n = len(keys)
+    for i, (ticks, p) in enumerate(keys):
+        at[i] = len(out)
+        after = keys[(i + 1) % n] if is_loop or i + 1 < n else None
+        before = keys[i - 1] if i else ((0, {}) if name not in NO_ENTRY and not is_loop else None)
+        near = lambda k: k is not None and extras(k[1]) == extras(p) and "ball" not in p and "hidden" not in p
+        if ticks < 4 or not (near(after) or near(before)):
+            out.append((ticks, p))
+            continue
+        step = max(2, ticks // 2) if is_loop else 2
+        starts = list(range(0, ticks - step + 1, step))
+        for k, t in enumerate(starts):
+            u = t / ticks
+            if is_loop:
+                q = mix(p, after[1], u) if near(after) else p
+            else:
+                q = {**STANCE, **p}
+                if near(before) and t < 4:
+                    if i and before[0] < 4:              # strike lands: overshoot, then settle
+                        q = mix(before[1], p, (1.18, 1.07)[k])
+                    elif not i:                          # leave the stance quickly
+                        q = mix(before[1], p, (.55, .9)[k])
+                if near(after) and t >= 4 or near(after) and i and before and before[0] >= 4:
+                    if after[0] < 4:                     # wind up a little further
+                        q = mix(p, after[1], -.22 * u)
+                    else:
+                        v = max(0, (t - 2) / (ticks - 2))
+                        q = mix(p, after[1], v * v * (3 - 2 * v))
+            out.append(((starts + [ticks])[k + 1] - t, {**q, **extras(p)}))
+    return is_loop, follow(out, is_loop), {at[k]: v for k, v in events.items()}
+
+
+def follow(frames, is_loop):
+    """Scarf, tail and head trail behind the body on damped springs; hand speed is kept for the wrists."""
+    clamp = lambda v, lo, hi: max(lo, min(hi, v))
+    swing = speed = 0.0
+    last = None
+    for turn in range(3 if is_loop else 1):              # loops run in until the motion repeats
+        out = []
+        for ticks, p in frames:
+            if "ball" in p or "hidden" in p:
+                last, swing, speed = None, 0.0, 0.0
+                out.append((ticks, p))
+                continue
+            p = {**STANCE, **p}
+            a = math.radians(p["lean"])
+            neck = (p["x"] + math.sin(a) * 18, p["y"] + math.cos(a) * 18)
+            now = (neck, p["lean"], [(neck[0] + p[h][0], neck[1] + p[h][1]) for h in ("nh", "fh")])
+            was = last or now
+            dx, dy = (now[0][0] - was[0][0]) / ticks, (now[0][1] - was[0][1]) / ticks
+            goal = clamp(-26 * dx + 30 * dy, -60, 60)
+            for _ in range(ticks):
+                speed = (speed + (goal - swing) * .13) * .8
+                swing += speed
+            turned = clamp((p["lean"] - was[1]) / ticks * 1.6, -12, 12)
+            hands = {k: ((n[0] - w[0]) / ticks, (n[1] - w[1]) / ticks) for k, n, w in zip(("nv", "fv"), now[2], was[2])}
+            out.append((ticks, {**p, "wave": p["wave"] + clamp(swing, -60, 60), "tail": p["tail"] - clamp(swing * .3, -14, 14), "head": p["head"] + turned, **hands}))
+            last = now
+    return out
+
+
 def loop(n, fn):
     return [fn(i / n * math.tau) for i in range(n)]
 
@@ -207,6 +281,7 @@ def walk(t):
 
 
 CROUCH = dict(y=12, lean=28, head=8, nf=(-4, 4), ff=(9, 4), tail=205, curl=-5, nh=(8, -5), fh=(13, -3))
+DASH = dict(y=15, lean=44, head=18, nf=(-12, 6), nr=-35, ff=(13, 5), nh=(-6, -4), fh=(5, 3), tail=190, curl=-3)
 GUARD = dict(y=17, lean=24, head=-14, nh=(12, 3), fh=(15, 6), tail=215, curl=-20)
 JAB0 = dict(x=-2, lean=6, nh=(4, -2), fh=(8, 3))
 JAB = dict(x=3, lean=20, fh=(20, 5), nh=(7, 1), ff=(13, 4), wave=10)
@@ -225,7 +300,8 @@ FAN0 = dict(x=-2, lean=-8, nh=(-9, 9), fh=(15, 5), wave=-10)
 FAN = dict(x=5, y=18, lean=30, nh=(19, -1), fh=(-4, -4), ff=(15, 4), wave=20)
 AIR = dict(y=24, lean=16, nf=(-6, 10), ff=(8, 13), nr=-35, fr=-20, tail=215, curl=-6, wave=-20)
 DIVE = dict(y=26, lean=-14, head=0, nf=(17, 12), nr=-15, ff=(8, 17), fr=-20, nh=(-3, 6), fh=(6, 8), tail=160, curl=4, wave=30)
-HURT = dict(x=-4, y=18, lean=-20, head=26, nh=(9, -9), fh=(11, -4), blink=1, wave=-20, tail=225, curl=-10)
+HURT = dict(x=-7, y=17.5, lean=-32, head=26, nh=(9, -9), fh=(11, -4), blink=1, wave=-20, tail=225, curl=-10)
+GUT = dict(x=-8, y=17, lean=52, head=-6, nh=(8, -10), fh=(11, -7), nf=(-8, 4), ff=(5, 4), blink=1, wave=20, tail=190, curl=8)
 FALL = dict(x=-4, y=14, lean=-55, head=30, nh=(8, 8), fh=(10, 11), nf=(12, 10), ff=(14, 14), nr=30, fr=30, blink=1, tail=190, curl=-2)
 LIE = dict(x=2, y=10, lean=-86, head=60, nh=(3, -6), fh=(8, -5), nf=(20, 4), ff=(21, 6), nr=65, fr=60, blink=1, tail=200, curl=-3, wave=0)
 WIN = dict(y=20.5, lean=-4, head=10, nh=(3, 19), fh=(6, -9), nf=(-6, 4), ff=(6, 4), tail=240, curl=-17)
@@ -244,6 +320,7 @@ def clips():
         "crouch": (False, [(3, mix({}, CROUCH, .5)), (8, CROUCH)], {}),
         "guard": (False, [(2, mix({}, GUARD, .6)), (8, GUARD)], {}),
         "crouch_guard": (False, [(8, dict(CROUCH, head=0, nh=(12, 3), fh=(15, 6), curl=-12))], {}),
+        "dash": (False, [(4, DASH), (9, dict(DASH, wave=-20))], {}),
         "jump": (False, [(4, CROUCH), (6, dict(AIR, ff=(5, 6), nf=(-5, 5))), (8, AIR), (6, dict(AIR, wave=25, nf=(-7, 7), ff=(7, 8))), (5, CROUCH)], {}),
         "jab": (False, [(3, JAB0), (2, mix(JAB0, JAB, .6)), (4, JAB), (4, mix(JAB, {}, .5)), (4, {})], {2: "hit"}),
         "cross": (False, [(4, CROSS0), (2, mix(CROSS0, CROSS, .6)), (5, CROSS), (5, mix(CROSS, {}, .5)), (5, {})], {2: "hit"}),
@@ -257,7 +334,8 @@ def clips():
         "drill_burst": (False, [(5, CROUCH), (3, B(26, 60)), (3, B(38, 160)), (2, B(20, 280)), (3, B(4, 20, bury=1, dirt=burst(.8))), (4, B(-7, 90, bury=1, mound=(0, 15), dirt=burst(1.2))),
                                 (5, dict(hidden=1, mound=(0, 11))), (5, dict(hidden=1, mound=(1, 13), dirt=[(-10, 6, 1.4)])), (5, dict(hidden=1, mound=(0, 16), dirt=[(9, 9, 1.6), (-8, 11, 1.4)])),
                                 (3, dict(UP1, y=16, bury=1, mound=(-4, 13), dirt=burst(1.3))), (6, dict(UP2, y=32, nf=(-1, 14), ff=(8, 16), mound=(0, 14), dirt=burst(1.9))), (6, dict(AIR, mound=(0, 10))), (5, CROUCH), (4, {})], {8: "tell", 9: "hit"}),
-        "hurt": (False, [(4, HURT), (6, mix(HURT, {}, .25)), (5, mix(HURT, {}, .7))], {}),
+        "hurt": (False, [(3, HURT), (5, HURT), (6, mix(HURT, {}, .35)), (5, mix(HURT, {}, .8))], {}),
+        "gut": (False, [(3, GUT), (5, GUT), (6, mix(GUT, {}, .35)), (5, mix(GUT, {}, .8))], {}),
         "knockdown": (False, [(4, HURT), (6, FALL), (10, LIE)], {}),
         "get_up": (False, [(8, LIE), (5, B(G, 0)), (4, B(G, 90)), (5, CROUCH), (5, {})], {}),
         "win": (True, [(10, dict(WIN, wave=8 * math.cos(t), nh=(3, 19 + .8 * math.sin(t)), tail=240 + 5 * math.sin(t))) for t in loop(4, float)], {}),
@@ -281,12 +359,19 @@ def main(out):
     (out / "frames").mkdir()
     allowed = {rgb(c) for r in RAMP.values() for c in r} | {rgb(INK), rgb(WHITE)}
     names, spec = [], {}
-    todo = {k: (lp, [(t, draw(p)) for t, p in fr], ev) for k, (lp, fr, ev) in clips().items()}
+    plan = {k: animate(k, *c) for k, c in clips().items()}
+    with Pool() as pool:
+        images = iter(pool.map(draw, [p for _, fr, _ in plan.values() for _, p in fr], chunksize=4))
+    todo = {k: (lp, [[t, next(images)] for t, _ in fr], ev) for k, (lp, fr, ev) in plan.items()}
     todo[PROJECTILE] = (True, [(4, shard(0)), (4, shard(1))], {})
     for name, (lp, frames, ev) in todo.items():
         ids = []
         for i, (_, im) in enumerate(frames):
             a = np.asarray(im)
+            gap = AY - np.nonzero(a[..., 3])[0].max()
+            if name not in AIRBORNE and 0 < gap < 8:     # in-betweens may float a little: set them down
+                a = np.roll(a, gap, axis=0)
+                im = frames[i][1] = Image.fromarray(a)
             ys, xs = np.nonzero(a[..., 3])
             where = f"{name}-{i}: x {xs.min()}..{xs.max()} y {ys.min()}..{ys.max()}"
             assert xs.min() > 0 and xs.max() < W - 1 and ys.min() > 0 and ys.max() < H - 1, "clipped " + where

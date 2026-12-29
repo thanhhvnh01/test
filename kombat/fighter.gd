@@ -10,6 +10,9 @@ const WALK := 2.7
 const WALK_BACK := 2.1
 const JUMP_SPEED := 7.6
 const BUFFER := 9
+const MAX_RAGE := 100.0
+const BEAST_TIME := 900.0   # Frames a full gauge lasts.
+const MORPH_AT := 24.0      # Length of the human half of the change.
 const NEUTRAL := ["idle", "crouch", "block"]
 const HURT := ["hit", "guard", "air_hit", "down", "getup", "dizzy", "dead"]
 
@@ -19,6 +22,11 @@ var kit := {}
 var pos := Vector2.ZERO
 var sprite := AnimatedSprite2D.new()
 var shadow := Sprite2D.new()
+var slash := Sprite2D.new()
+var flash := 0.0
+var reaction := "hurt"   # Clip of the last blow taken: "hurt" to the head, "gut" to the body.
+var beast_frames: SpriteFrames
+var landing := 0.0    # Frames left of the bent-knee landing.
 var buried := 0.0     # Pixels pulled into the ground by the fatality.
 var display_name := ""
 var hp := MAX_HP
@@ -33,6 +41,7 @@ var hit_index := 0
 var combo := 0        # Hits taken in a row.
 var combo_damage := 0.0
 var heals := 3
+var rage := 0.0       # Fills in human form, drains in beast form.
 var shot_out := false
 
 var axis := Vector2i.ZERO   # x relative to the world, y: -1 down, 1 up.
@@ -47,6 +56,8 @@ var life := 0.0
 
 func setup(skin: String, x: float, face: int) -> void:
 	kit = Moves.KITS[skin]
+	if kit.has("beast"):
+		beast_frames = load("res://kombat/art/%s.tres" % kit.beast)   # Loaded now so the change does not stutter.
 	display_name = kit.title
 	facing = face
 	pos.x = x
@@ -59,17 +70,33 @@ func setup(skin: String, x: float, face: int) -> void:
 	hide_below.shader = Shader.new()
 	hide_below.shader.code = """shader_type canvas_item;
 uniform float depth = 0.0;
+uniform float flash = 0.0;
 varying float y;
 void vertex() { y = VERTEX.y; }
-void fragment() { if (y > 1.0 - depth) discard; }"""
+void fragment() {
+	if (y > 1.0 - depth) discard;
+	COLOR.rgb = mix(COLOR.rgb, vec3(1.0, 0.97, 0.88), flash);
+}"""
 	sprite.material = hide_below
 	add_child(sprite)
+	slash.texture = load("res://kombat/art/slash.png")
+	slash.hframes = 3
+	slash.modulate = Color(kit.slash)
+	add_child(slash)
 	_animate(0.0, 0.0)
 
 
-## Called every real frame, also during hit-stop, so no press is lost.
+## Swaps body and move list; health, position and state stay.
+func become(skin: String) -> void:
+	kit = Moves.KITS[skin]
+	sprite.sprite_frames = load("res://kombat/art/%s.tres" % skin)
+	slash.modulate = Color(kit.slash)
+
+
+## Called every real frame, also during hit-stop, so no press is lost. The input clock stands still then.
 func read(new_axis: Vector2i, buttons: Array, guard: bool) -> void:
-	clock += 1
+	if arena.hitstop <= 0.0:
+		clock += 1
 	if new_axis.x != axis.x and new_axis.x != 0:
 		_tap("F" if new_axis.x == facing else "B")
 	if new_axis.y != axis.y and new_axis.y != 0:
@@ -143,6 +170,8 @@ func tick(step: float) -> void:
 			_attack(step, dt)
 		"hit", "guard":
 			_slide(dt)
+			if absf(vel.x) > 1.5 and fmod(t, 5.0) < step:
+				arena.burst(pos, "dust", 3)   # Heels skid.
 			if t >= duration:
 				_to_idle()
 		"air_hit":
@@ -154,6 +183,18 @@ func tick(step: float) -> void:
 		"getup":
 			if t >= duration:
 				_to_idle()
+		"morph":
+			if t >= MORPH_AT and kit.has("beast"):
+				become(kit.beast)
+				arena.beast_blast(self)
+			if t >= duration:
+				_to_idle()
+	if kit.has("human") and arena.phase == "fight":
+		rage = maxf(0.0, rage - MAX_RAGE / BEAST_TIME * step)
+		if rage == 0.0 and state in NEUTRAL:
+			become(kit.human)
+			arena.burst(pos + Vector2(0, 0.8), "dust", 30)
+			arena.play("whoosh", 0.0, 0.6)
 	pos.x = clampf(pos.x, -arena.HALF_WIDTH, arena.HALF_WIDTH)
 	_animate(step, (pos.x - before) * facing / maxf(dt, 0.0001))
 
@@ -167,6 +208,11 @@ func _neutral(dt: float) -> void:
 	_face()
 	if not arena.controls_live():
 		state = "idle"
+		return
+	if kit.has("beast") and rage >= MAX_RAGE and _take("H"):
+		play("morph", 46)
+		arena.play("gong", -4.0, 1.6)
+		arena.show_move(self, "HÓA THÚ!")
 		return
 	if _attacks():
 		return
@@ -283,7 +329,7 @@ func attack_ready() -> bool:
 func can_be_hit() -> bool:
 	if move.has("inv") and t >= move.inv[0] and t < move.inv[1]:
 		return false
-	return not state in ["down", "getup", "dead"] and buried == 0.0
+	return not state in ["down", "getup", "dead", "morph"] and buried == 0.0
 
 
 ## Returns "hit" or "blocked".
@@ -297,10 +343,14 @@ func receive(m: Dictionary, from: Node2D, last_hit: bool) -> String:
 		hp = maxf(1.0, hp - m.dmg * 0.12)
 		vel.x = away * (absf(m.push) + 1.5)
 		play("guard", 14)
+		_animate(0.0, 0.0)
 		return "blocked"
 	var damage: float = m.dmg * maxf(0.4, 1.0 - 0.1 * combo)
 	combo += 1
 	combo_damage += damage
+	flash = 3.0
+	gain_rage(damage * 1.6)
+	from.gain_rage(damage * 2.0)
 	hp = maxf(0.0, hp - damage)
 	facing = int(-away)
 	var launch: float = m.get("launch", 0.0)
@@ -315,8 +365,24 @@ func receive(m: Dictionary, from: Node2D, last_hit: bool) -> String:
 		play("air_hit", 999)
 	else:
 		vel.x = away * m.push * 1.6
+		reaction = "gut" if m.get("react", "") == "mid" else "hurt"
 		play("hit", m.stun)
+	_animate(0.0, 0.0)   # The hurt drawing must be up while the hit-stop freezes the picture.
 	return "hit"
+
+
+## Trembles in place while hit-stop runs down; the white flash only lasts its first frames.
+func shiver(left: float) -> void:
+	sprite.position.x = 0.0 if left <= 0.0 else (1.0 if fmod(left, 4.0) < 2.0 else -1.0) * ceilf(left / 5.0)
+	if state != "guard" and flash > 0.0:
+		flash -= 1.0
+		if flash <= 0.0:
+			sprite.material.set_shader_parameter("flash", 0.0)
+
+
+func gain_rage(amount: float) -> void:
+	if kit.has("beast"):
+		rage = minf(MAX_RAGE, rage + amount)
 
 
 func _fly(dt: float) -> void:
@@ -327,11 +393,13 @@ func _fly(dt: float) -> void:
 	pos.y = 0.0
 	arena.dust(pos)
 	if state == "air_hit":
-		arena.play("thud")
-		arena.shake(0.05)
+		arena.play("thud", 2.0)
+		arena.shake(0.14)
+		arena.burst(pos, "dirt", 12)
 		vel.x *= 0.5
 		play("down", 34)
 	else:
+		landing = 6.0
 		_to_idle()
 
 
@@ -381,21 +449,29 @@ func _animate(step: float, speed: float) -> void:
 			# Skips the crouched take-off and landing drawings.
 			_show("jump", 4.0 + 19.0 * clampf(t / (JUMP_SPEED * 2.0 / GRAVITY * 60.0), 0.0, 1.0))
 		"dash_step":
-			_show("crouch", 0.0)
+			_show("dash", t)
 		"hit":
-			_show("hurt", t / duration * _length("hurt"))
+			_show(reaction, t / duration * _length(reaction))
 		"air_hit":
-			_show("knockdown", minf(t, 9.0))
+			_show("knockdown", minf(t, 6.0))
 		"down":
 			_show("knockdown", 999.0)
 		"getup":
 			_show("get_up", t / duration * _length("get_up"))
 		"dizzy":
-			_show("hurt", 5.0 + 4.0 * sin(life * 4.0))
+			_show("hurt", 12.0 + 4.0 * sin(life * 4.0))
+		"morph":
+			# The beast half ends on the raised claws of its overhead.
+			if kit.has("beast"):
+				_show("morph", t)
+			else:
+				_show("double_rake", clampf(t - MORPH_AT, 0.0, 6.0))
 		"win":
 			_show("win", fmod(t, _length("win")))
 		_:
-			if absf(speed) > 0.3:
+			if landing > 0.0 and state == "idle":
+				_show("crouch", 3.0 if landing > 3.0 else 0.0)
+			elif absf(speed) > 0.3:
 				# Distance drives the cycle, so feet do not slide.
 				var cycle := _length("walk")
 				walk_clock = fposmod(walk_clock + speed * step / 60.0 / kit.stride * cycle, cycle)
@@ -403,12 +479,26 @@ func _animate(step: float, speed: float) -> void:
 			else:
 				_show("idle", fmod(life * 60.0, _length("idle")))
 	if state == "dizzy" and buried > 0.0 and buried >= 80.0:
-		sprite.animation = kit.mound[0]
-		sprite.frame = kit.mound[1]
+		_show(kit.mound[0], kit.mound[1])
 		sprite.position.y = 0.0
 	else:
-		sprite.position.y = buried
+		# A body bounces once when it drops.
+		sprite.position.y = buried - (roundf(7.0 * sin(PI * t / 10.0)) if state == "down" and t < 10.0 else 0.0)
 	sprite.material.set_shader_parameter("depth", sprite.position.y)
+	flash = maxf(0.0, flash - step)
+	landing = maxf(0.0, landing - step)
+	var glow := 0.45 if flash > 0.0 else 0.0
+	if state == "morph":
+		# One smooth swell of light, no strobing.
+		glow = 0.85 * (t / MORPH_AT if t < MORPH_AT else maxf(0.0, 1.0 - (t - MORPH_AT) / 12.0))
+	sprite.material.set_shader_parameter("flash", glow)
+	var since: float = t - move.su if move.has("arc") else -1.0
+	slash.visible = since >= 0.0 and since < 9.0
+	if slash.visible:
+		slash.frame = int(since / 3.0)
+		slash.position = Vector2(move.arc[0], move.arc[1])
+		slash.rotation = move.arc[2] * PI / 2
+		slash.scale = Vector2.ONE * move.arc[3]
 
 
 ## Dive under the foe, stay below while they sink, come back up and celebrate with a snack.

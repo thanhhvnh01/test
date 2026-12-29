@@ -163,16 +163,56 @@ def small(out):
     d.ellipse([2, 1, 45, 8], fill=(12, 8, 20, 120))
     d.ellipse([9, 2, 38, 7], fill=(12, 8, 20, 170))
     im.save(out / "shadow.png")
-    im, d = new(40, w=160)                               # 4 frame hit spark
-    for f, (r, inner, cols) in enumerate(((9, 5, ("#ffffff",)), (18, 5, ("#ffcf5a", "#ffffff")), (19, 3, ("#ff8a2e", "#ffe9a0")), (17, 1, ("#c8481e",)))):
-        for n, col in enumerate(cols):
-            pts = []
-            for i in range(16):
-                q = ((r if i % 4 == 0 else r * .6) if i % 2 == 0 else inner) * (1 - n * .4)
-                a = math.pi * i / 8 + .2
-                pts.append((f * 40 + 20 + math.cos(a) * q, 20 + math.sin(a) * q))
-            d.polygon(pts, fill=col)
+    # Hit sparks, blow travelling right. Rows: light, heavy, cut. 5 frames of 96 px.
+    im, d = new(288, w=480)
+    r2 = random.Random(3)
+    for row, size in enumerate((24, 42, 28)):
+        rays = [(a + r2.uniform(-.18, .18), r2.uniform(.6, 1) * (1 if math.cos(a) > .2 else .62)) for a in (math.tau * i / 11 for i in range(11))]
+        for f in range(5):
+            ox, oy = f * 96 + 48, row * 96 + 48
+            at = lambda a, r: (ox + math.cos(a) * r, oy + math.sin(a) * r)
+
+            def star(r, inner, col):
+                pts = []
+                for i, (a, k) in enumerate(rays):
+                    b = rays[(i + 1) % 11][0] + (math.tau if i == 10 else 0)
+                    pts += [at(a, r * k), at((a + b) / 2, inner)]
+                d.polygon(pts, fill=col)
+
+            def slit(half, w, col):
+                a = -.7
+                d.polygon([at(a, half), at(a + math.pi / 2, w), at(a + math.pi, half), at(a - math.pi / 2, w)], fill=col)
+
+            if row == 2:
+                half, w = ((22, 3), (33, 4), (35, 2), (30, 1), (0, 0))[f]
+                if half:
+                    slit(half, w + 2, ("#ffd98a", "#ff8a2e", "#e0482a", "#8e1f24")[f])
+                    slit(half * .8, w, ("#ffffff", "#ffffff", "#ffe9a0", "#ff8a2e")[f])
+            elif f == 0:
+                star(size * .7, size * .32, "#ffffff")
+            elif f == 1:
+                star(size, size * .34, "#ff8a2e")
+                star(size * .82, size * .28, "#ffd45e")
+                star(size * .56, size * .2, "#ffffff")
+            elif f == 2:
+                star(size, size * .16, "#e0482a")
+                star(size * .7, size * .1, "#ffd45e")
+            if f >= 2:                                   # the burst breaks into flying streaks
+                for a, k in rays:
+                    r = size * k * (.75 + .12 * f)
+                    d.line([at(a, r), at(a, min(47, r + size * (.3, .22, .1)[f - 2]))], fill=("#ffe9a0", "#ff8a2e", "#8e1f24")[f - 2], width=(3, 2, 1)[f - 2])
     im.save(out / "spark.png")
+    im, d = new(72, w=216)                               # 3 frame slash, opens to the right
+    for f, (a0, a1, thick) in enumerate(((-85, 45, 18), (-65, 74, 13), (-10, 80, 6))):
+        for col, k in (("#ffffff70", 1.0), ("#ffffff", .55)):
+            outer, inner = [], []
+            for i in range(25):
+                q = i / 24
+                a, w = math.radians(a0 + (a1 - a0) * q), thick * k * math.sin(math.pi * q ** .6)
+                outer.append((f * 72 + 34 + math.cos(a) * 34, 36 + math.sin(a) * 34))
+                inner.append((f * 72 + 34 + math.cos(a) * (34 - w), 36 + math.sin(a) * (34 - w)))
+            d.polygon(outer + inner[::-1], fill=col)
+    im.save(out / "slash.png")
     im, d = new(9, w=18)
     d.ellipse([0, 1, 17, 8], fill="#4a2412")
     d.ellipse([1, 2, 16, 7], fill="#d98e3f")

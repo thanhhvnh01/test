@@ -2,17 +2,19 @@ extends Control
 ## Health bars, combo counter, announcer text and the move list.
 
 const HELP := """[b]ĐÒN THƯỜNG[/b]
-U  Cào nhanh         I  Bổ đôi (phá đỡ ngồi)
-J  Cào chéo          K  Húc mũ
-↓+U/J Cào thấp   ↓+I Xẻng hất (hất tung)
-↓+K Xúc chân      Trên không: U I J K vồ
-[b]COMBO[/b]
+U  Đâm / cào nhanh       I  Bổ mạnh (phá đỡ ngồi)
+J  Chém / cào chéo        K  Đá ngang / húc đầu
+↓+I  Hất tung   ↓+U J K  Đánh thấp
+Trên không: U I J K
+[b]COMBO[/b] (cả hai dạng)
 U U I      U U K      J I      J K
+[b]HÓA THÚ[/b]
+H khi thanh thú đầy. Đánh hoặc bị đánh để nạp.
 [b]TUYỆT CHIÊU[/b] (→ là hướng về đối thủ)
-↓ → J   Ném Đá
-↓ ← U   Mũi Khoan (4 hit)
-← → I   Phục Kích Đất (chui đất, né đòn)
+↓ → J   Phi Dao / Ném Đá
 ↓ ↓ J   Ăn Bánh Mì (hồi 12 máu, 3 lần)
+↓ ← U   Mũi Khoan (chỉ dạng thú)
+← → I   Phục Kích Đất (chỉ dạng thú)
 [b]KẾT LIỄU[/b] (đứng gần, khi hiện FINISH IT!)
 ↓ ↓ → I   Fatality"""
 
@@ -38,8 +40,8 @@ func _ready() -> void:
 	font.antialiasing = TextServer.FONT_ANTIALIASING_NONE
 	texture_filter = TEXTURE_FILTER_NEAREST
 	announcer = _label(64, Color("ffcf3a"), Rect2(0, 0.12, 1, 0.2), HORIZONTAL_ALIGNMENT_CENTER)
-	combo_label = _label(36, Color("ff7a2a"), Rect2(0.03, 0.27, 0.4, 0.2), HORIZONTAL_ALIGNMENT_LEFT)
-	move_label = _label(30, Color("9fe0ff"), Rect2(0.03, 0.17, 0.5, 0.08), HORIZONTAL_ALIGNMENT_LEFT)
+	combo_label = _label(36, Color("ff7a2a"), Rect2(0.03, 0.29, 0.4, 0.2), HORIZONTAL_ALIGNMENT_LEFT)
+	move_label = _label(30, Color("9fe0ff"), Rect2(0.03, 0.2, 0.5, 0.08), HORIZONTAL_ALIGNMENT_LEFT)
 	status = _label(16, Color("e8e2d0"), Rect2(0, 0.94, 1, 0.05), HORIZONTAL_ALIGNMENT_CENTER)
 	help = PanelContainer.new()
 	var style := StyleBoxFlat.new()
@@ -107,7 +109,7 @@ func _process(delta: float) -> void:
 		var fighter: Node = [arena.p1, arena.dummy][i]
 		if fighter.state in ["idle", "down", "dizzy", "block", "crouch", "attack"] or fighter.hp > lag[i]:
 			lag[i] = move_toward(lag[i], fighter.hp, delta * 60.0)
-	status.text = "WASD/mũi tên: di chuyển   U J: cào   I: bổ   K: húc   L: đỡ   |   TAB: chiêu thức   T: đối thủ [%s]   R: đấu lại" % arena.MODES[arena.dummy_mode]
+	status.text = "WASD/mũi tên: di chuyển   U I J K: đánh   L: đỡ   H: hóa thú   |   TAB: chiêu thức   T: đối thủ [%s]   R: đấu lại" % arena.MODES[arena.dummy_mode]
 	queue_redraw()
 
 
@@ -125,8 +127,20 @@ func _draw() -> void:
 		var at := Vector2(x + 14 if i == 0 else x - w - 10, 53)
 		draw_string_outline(font, at, fighter.display_name, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT, w - 6, 24, 8, Color("1a0508"))
 		draw_string(font, at, fighter.display_name, HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT, w - 6, 24, Color("fff2c8"))
+	var p1: Node = arena.p1
+	var full: bool = p1.rage >= 100.0
+	var left := size.x * 0.03
+	_gauge(left, Color("1a0f22"), 1.0)
+	_gauge(left, Color("ff5a3c") if p1.kit.has("human") else (Color("ffd23c") if full else Color("a45cd0")), p1.rage / 100.0)
+	if full and p1.kit.has("beast"):
+		draw_string_outline(font, Vector2(left + 252, 82), "H  HÓA THÚ", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 6, Color("1a0508"))
+		draw_string(font, Vector2(left + 252, 82), "H  HÓA THÚ", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("ffd23c"))
 	for i in arena.p1.heals:
-		draw_texture_rect(LOAF, Rect2(size.x * 0.03 + i * 60, 74, 54, 27), false)
+		draw_texture_rect(LOAF, Rect2(size.x * 0.03 + i * 60, 92, 54, 27), false)
+
+
+func _gauge(x: float, color: Color, ratio: float) -> void:
+	draw_rect(Rect2(snappedf(x, 3.0), 72, snappedf(240.0 * ratio, 3.0), 12), color)
 
 
 func _bar(x: float, dir: float, w: float, ratio: float, grow: float, color: Color) -> void:

@@ -17,6 +17,7 @@ const KEYS := {
 	"k_up": [KEY_W, KEY_UP, JOY_BUTTON_DPAD_UP], "k_down": [KEY_S, KEY_DOWN, JOY_BUTTON_DPAD_DOWN],
 	"k_U": [KEY_U, KEY_KP_4, JOY_BUTTON_X], "k_I": [KEY_I, KEY_KP_5, JOY_BUTTON_Y], "k_J": [KEY_J, KEY_KP_1, JOY_BUTTON_A],
 	"k_K": [KEY_K, KEY_KP_2, JOY_BUTTON_B], "k_block": [KEY_L, KEY_KP_3, JOY_BUTTON_RIGHT_SHOULDER],
+	"k_H": [KEY_H, KEY_KP_0, JOY_BUTTON_RIGHT_STICK],
 	"k_help": [KEY_TAB, KEY_F1, JOY_BUTTON_BACK], "k_mode": [KEY_T, KEY_F2, JOY_BUTTON_LEFT_SHOULDER], "k_reset": [KEY_R, KEY_F5, JOY_BUTTON_START],
 }
 
@@ -31,6 +32,8 @@ var camera := Camera2D.new()
 var phase := "intro"
 var phase_time := 0.0
 var hitstop := 0.0
+var struck: Fighter   # Shivers during hit-stop.
+var kick := 0.0      # Camera knock along the blow, in pixels.
 var slowmo := 0.0
 var trauma := 0.0
 var shot: Node2D
@@ -64,7 +67,7 @@ func _ready() -> void:
 		add_child(f)
 	p1.foe = dummy
 	dummy.foe = p1
-	p1.setup("tu_xeng", -1.6, 1)
+	p1.setup("tu_nguoi", -1.6, 1)
 	dummy.setup("te_van", 1.6, -1)
 	add_child(camera)
 	camera.zoom = Vector2.ONE * ZOOM
@@ -82,7 +85,7 @@ func _keyboard() -> Array:
 	var axis := Vector2i(int(Input.is_action_pressed("k_right")) - int(Input.is_action_pressed("k_left")),
 		int(Input.is_action_pressed("k_up")) - int(Input.is_action_pressed("k_down")))
 	var buttons := []
-	for b: String in ["U", "I", "J", "K"]:
+	for b: String in ["U", "I", "J", "K", "H"]:
 		if Input.is_action_just_pressed("k_" + b):
 			buttons.append(b)
 	return [axis, buttons, Input.is_action_pressed("k_block")]
@@ -108,6 +111,7 @@ func _physics_process(_delta: float) -> void:
 	if hitstop > 0.0:
 		hitstop -= 1.0
 		step = 0.0
+		struck.shiver(hitstop)
 	elif slowmo > 0.0:
 		slowmo -= 1.0
 		step = 0.3
@@ -166,7 +170,23 @@ func _end(text: String) -> void:
 	hud.announce(text + "\n[R] đấu lại")
 
 
+func beast_blast(who: Fighter) -> void:
+	burst(who.pos + Vector2(0, 0.9), "sparks", 40)
+	burst(who.pos + Vector2(0, 0.9), "fur", 30)
+	burst(who.pos, "dirt", 20)
+	_flash(who.pos + Vector2(0, 0.9), 1, who.facing, 2)
+	play("heavy", 4.0, 0.8)
+	sfx.duck()
+	shake(0.35)
+	if absf(who.foe.pos.x - who.pos.x) < 2.0 and who.foe.can_be_hit():
+		_land(who, who.foe, Fighter.Moves.MORPH_BLAST, who.foe.pos + Vector2(0, 0.9), true)
+
+
 func start_fatality(killer: Fighter) -> void:
+	# Finishers belong to the beast.
+	if killer.kit.has("beast"):
+		killer.become(killer.kit.beast)
+		burst(killer.pos + Vector2(0, 0.9), "fur", 30)
 	killer.start_move("fatality")
 	killer.set_meta("from", killer.pos.x)
 	_set_phase("fatality")
@@ -271,18 +291,33 @@ func _try_hit(a: Fighter, b: Fighter) -> void:
 
 func _land(a: Fighter, b: Fighter, m: Dictionary, point: Vector2, last_hit: bool) -> void:
 	var result := b.receive(m, a, last_hit)
+	struck = b
+	var dir := signf(b.pos.x - a.pos.x)
 	if result == "blocked":
 		burst(point, "sparks", 8)
 		play("clang", -4.0, randf_range(0.95, 1.1))
-		hitstop = 4.0
+		hitstop = 5.0
+		kick = dir * 2.0
 		return
 	var heavy := m.has("heavy")
 	burst(point, "sparks", 22 if heavy else 12)
 	burst(point, b.kit.chips, 26 if heavy else 12)
-	_flash(point, 2 if heavy else 1)
-	play("slash" if m.has("cut") else "hit", 2.0 if heavy else 0.0, randf_range(0.92, 1.08))
-	hitstop = 9.0 if heavy else 5.0
-	shake(0.22 if heavy else 0.08)
+	_flash(point, int(heavy), dir)
+	var pitch := randf_range(0.92, 1.08)
+	if m.has("cut"):
+		_flash(point, 2, dir)
+		play("slash", 0.0, pitch)
+	if heavy:
+		burst(b.pos, "dirt", 14)
+		play("heavy", 3.0, pitch)
+		play("crack", 0.0, pitch)
+		sfx.duck()
+		camera.zoom *= 1.04
+	else:
+		play("hit", -3.0 if m.has("cut") else 1.0, pitch)
+	hitstop = 13.0 if heavy else 7.0
+	shake(0.32 if heavy else 0.1)
+	kick = dir * (7.0 if heavy else 2.5)
 	if b.combo > 1 and b == dummy:
 		hud.show_combo(b.combo, b.combo_damage)
 	if phase == "finish" and phase_time > 1.0:
@@ -377,15 +412,19 @@ func burst(at: Vector2, kind: String, amount: int) -> void:
 	p.emitting = true
 
 
-func _flash(at: Vector2, size: int) -> void:
+## kind: 0 light, 1 heavy, 2 cut (the rows of spark.png).
+func _flash(at: Vector2, kind: int, dir: float, size := 1) -> void:
 	var spark := Sprite2D.new()
 	spark.texture = load("res://kombat/art/spark.png")
-	spark.hframes = 4
+	spark.hframes = 5
+	spark.vframes = 3
+	spark.frame = kind * 5
+	spark.flip_h = dir < 0.0
 	spark.scale = Vector2.ONE * size
 	spark.position = (Vector2(at.x, -at.y) * PX).round()
 	add_child(spark)
 	var tween := create_tween()
-	tween.tween_property(spark, "frame", 3, 0.15)
+	tween.tween_property(spark, "frame", kind * 5 + 4, 0.18 if kind == 0 else 0.28)
 	tween.tween_callback(spark.queue_free)
 
 
@@ -400,5 +439,6 @@ func _move_camera() -> void:
 	camera.zoom = camera.zoom.lerp(Vector2.ONE * zoom, speed)
 	camera.position = camera.position.lerp(Vector2(target.x, -target.y) * PX, speed)
 	trauma = maxf(0.0, trauma - 0.018)
-	camera.offset = (Vector2(randf_range(-1, 1), randf_range(-1, 1)) * trauma * 14.0).round()
+	kick *= 0.8
+	camera.offset = (Vector2(randf_range(-1, 1) * trauma * 14.0 + kick, randf_range(-1, 1) * trauma * 14.0)).round()
 	stage.scroll(camera.position.x)
