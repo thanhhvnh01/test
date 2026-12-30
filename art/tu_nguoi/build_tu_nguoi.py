@@ -74,12 +74,14 @@ def body(c, p):
         put(im, "h_upper", sx, sy, ang(sx, sy, ex, ey), shade)
         put(im, "h_claws", *polar(ex, ey, a, LONG("h_fore")), a + max(-22, min(22, drag * 6)), shade)
         put(im, "h_fore", ex, ey, a, shade)
+        c.marks["nh" if shade == 1 else "fh"], c.marks["sh"] = c.pt(*polar(x, y, a, 6)), c.pt(sx, sy)
         return x, y
 
     def leg(foot, roll, off, shade):
         x0, y0 = polar(hx, hy - 1.5, front, off)
         kx, ky, x, y = ik(x0, y0, foot[0], foot[1] - .1, LONG("h_thigh"), LONG("h_shin"), 1)
         put(im, "h_foot", x, y, roll, shade)
+        c.marks["nf" if shade == 1 else "ff"], c.marks["hip"] = c.pt(*polar(x, y, roll, 4)), c.pt(x0, y0)
         put(im, "h_shin", kx, ky, ang(kx, ky, x, y), shade)
         put(im, "h_thigh", x0, y0, ang(x0, y0, kx, ky), shade)
 
@@ -160,7 +162,7 @@ def clips():
         "guard": (False, [(2, mix({}, GUARD, .6)), (8, GUARD)], {}),
         "crouch_guard": (False, [(8, dict(CROUCH, lean=26, nh=(8, 3), fh=(10, 5), head=8))], {}),
         "run": (True, [(3, p) for p in loop(8, lambda t: base.run(t, 21, 15, 13, lean=44, head=22, nh=(-10, -2 + math.sin(t)), fh=(-6, -4 - math.sin(t))))], {0: "step_r", 4: "step_l"}),
-        "drop_kick": base.drop_kick(CROUCH, 22),
+        **base.moves_of_all(CROUCH, 22),
         "dash": (False, [(4, DASH), (9, dict(DASH, wave=-20))], {}),
         "jump": (False, [(4, CROUCH), (6, dict(AIR, nf=(-4, 6), ff=(5, 7))), (8, AIR), (6, dict(AIR, nh=(3, 6), fh=(8, 8), nf=(-6, 7), ff=(7, 9))), (5, CROUCH)], {}),
         "stab": (False, [(3, STAB0), (2, mix(STAB0, STAB, .6)), (4, STAB), (4, mix(STAB, {}, .5)), (4, {})], {2: "hit"}),
@@ -169,6 +171,7 @@ def clips():
         "kick": (False, [(6, KICK0), (2, mix(KICK0, KICK, .6)), (6, KICK), (5, KICK0), (5, {})], {2: "hit"}),
         "rise": (False, [(6, RISE0), (3, RISE1), (6, RISE2), (6, mix(RISE2, {}, .5)), (6, {})], {1: "hit"}),
         "low_slash": (False, [(5, LOW0), (2, mix(LOW0, LOW, .55)), (5, LOW), (6, CROUCH)], {2: "hit"}),
+        "low_kick": base.low_kick(CROUCH),
         "dive": (False, [(4, AIR), (3, mix(AIR, DIVE, .6)), (10, DIVE), (5, AIR)], {2: "hit"}),
         "knife_throw": (False, [(8, THROW0), (2, mix(THROW0, SLASH, .55)), (6, SLASH), (6, mix(SLASH, {}, .5)), (5, {})], {2: "custom:spawn_knife"}),
         "eat": (False, [(12, CHEW), (8, BITE), (7, CHEW), (8, BITE), (7, CHEW), (8, BITE), (10, {})], {}),

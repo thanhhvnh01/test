@@ -134,6 +134,7 @@ def body(c, p):
         drag = v[0] * math.sin(math.radians(a)) - v[1] * math.cos(math.radians(a))
         put(im, "claws", wx, wy, a + 8 + max(-38, min(38, drag * 9)), shade, min(1.1, .74 + math.hypot(*v) * .09))
         put(im, "fore", ex, ey, a, shade)
+        c.marks["nh" if shade == 1 else "fh"], c.marks["sh"] = c.pt(*polar(wx, wy, a, 9)), c.pt(sx, sy)
         put(im, "upper", sx, sy, ang(sx, sy, ex, ey), shade)
         return x, y
 
@@ -141,6 +142,7 @@ def body(c, p):
         x0, y0 = polar(hx, hy - .5, front, off)
         kx, ky, x, y = ik(x0, y0, foot[0] * 1.25, foot[1] + 2.4, DIST(PARTS["thigh"]), DIST(PARTS["shin"]), 1)
         put(im, "foot", x, y, roll - 31, shade)
+        c.marks["nf" if shade == 1 else "ff"], c.marks["hip"] = c.pt(*polar(x, y, roll, 4)), c.pt(x0, y0)
         put(im, "shin", kx, ky, ang(kx, ky, x, y), shade)
         put(im, "thigh", x0, y0, ang(x0, y0, kx, ky), shade)
 

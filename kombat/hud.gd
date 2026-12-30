@@ -2,20 +2,28 @@ extends Control
 ## Health bars, combo counter, announcer text and the move list.
 
 const HELP := """[b]HÀNH ĐỘNG[/b]
-A D  Di chuyển    W  Nhảy    S  Ngồi    L  Đỡ
-U  Đấm    K  Đá    I  Đòn mạnh    J  Đòn chéo
-H  Hóa thú khi thanh đầy; đang là thú: đòn thú
+A D  Di chuyển (đổi hướng được trên không)    W  Nhảy    S  Ngồi
+Giữ lùi  Đỡ (đòn thấp phải ngồi)
+U  Parry: 0,1 giây, hồi 4,5 giây, cắt combo đối thủ
+J  Đấm    K  Đá    (F3  Hiện hitbox và frame)
+I  Hóa thú khi thanh đầy; đang là thú: đòn thú
 O  Hủy đòn (trước khi chạm đối thủ)
-A A / D D giữ   Chạy nhanh
+→ → giữ  Chạy nhanh    ← ←  Trượt lùi
 [b]ĐÒN CHUNG[/b]
-↓ ↓ ↓ K   Song Phi Cước
-↓+I  Hất tung    ↓+U J K  Đánh thấp
-[b]COMBO[/b]
-U U I      U U K      J I      J K
+↓ ↓ ↓  Ngồi sâu, rồi K  Song Phi Cước
+Đang chạy + J  Xung Quyền    Đang chạy + K  Trượt Cước
+→+J  Đấm Lao    →+K  Đá Bổ (phá đỡ ngồi)
+←+J  Đấm Móc (chặn nhảy)    ←+K  Đạp Lùi
+↓+J  Đánh dưới chân    ↓+K  Quét Chân
+[b]COMBO[/b] (trúng, bị đỡ hay hụt đều nối được)
+J J  Đấm nhẹ, đấm mạnh    rồi J  Hất tung / K  Đẩy văng / ↓+K  Quét Chân
+[b]THANH THÚ[/b]
+Đầy từ đầu trận. Dạng thú chỉ mất thanh khi bị đánh,
+hết thanh về dạng người, đánh nhau để nạp lại.
 [b]TUYỆT CHIÊU[/b] (→ là hướng về đối thủ)
 ↓ → J   Phi Dao / Ném Đá
-↓ ↓ J   Ăn Bánh Mì (hồi 12 máu, 3 lần)
-↓ ← U   Mũi Khoan (chỉ dạng thú)
+↓ ↓ I   Ăn Bánh Mì (hồi 12 máu, 3 lần)
+↓ ← I   Mũi Khoan (chỉ dạng thú)
 ← → I   Phục Kích Đất (chỉ dạng thú)
 [b]KẾT LIỄU[/b] (đứng gần, khi hiện FINISH IT!)
 ↓ ↓ → I   Fatality"""
@@ -111,7 +119,7 @@ func _process(delta: float) -> void:
 		var fighter: Node = [arena.p1, arena.dummy][i]
 		if fighter.state in ["idle", "down", "dizzy", "block", "crouch", "attack"] or fighter.hp > lag[i]:
 			lag[i] = move_toward(lag[i], fighter.hp, delta * 60.0)
-	status.text = "WASD/mũi tên: di chuyển   U: đấm   K: đá   I J: đòn khác   L: đỡ   H: thú   O: hủy đòn   |   TAB: chiêu thức   T: đối thủ [%s]   R: đấu lại" % arena.MODES[arena.dummy_mode]
+	status.text = "WASD: di chuyển   J: đấm   K: đá   I: hóa thú   Lùi: đỡ   U: parry   O: hủy   |   TAB: chiêu thức   T: đối thủ [%s]   R: đấu lại" % arena.MODES[arena.dummy_mode]
 	queue_redraw()
 
 
@@ -135,8 +143,14 @@ func _draw() -> void:
 	_gauge(left, Color("1a0f22"), 1.0)
 	_gauge(left, Color("ff5a3c") if p1.kit.has("human") else (Color("ffd23c") if full else Color("a45cd0")), p1.rage / 100.0)
 	if full and p1.kit.has("beast"):
-		draw_string_outline(font, Vector2(left + 252, 82), "H  HÓA THÚ", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 6, Color("1a0508"))
-		draw_string(font, Vector2(left + 252, 82), "H  HÓA THÚ", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("ffd23c"))
+		draw_string_outline(font, Vector2(left + 252, 82), "I  HÓA THÚ", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 6, Color("1a0508"))
+		draw_string(font, Vector2(left + 252, 82), "I  HÓA THÚ", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("ffd23c"))
+	# Parry cooldown, beside the loaves.
+	var ready: float = 1.0 - float(p1.parry_wait) / p1.PARRY_COOLDOWN
+	draw_rect(Rect2(left + 186, 98, 54, 9), Color("1a0f22"))
+	draw_rect(Rect2(left + 186, 98, snappedf(54.0 * ready, 3.0), 9), Color("8fe0ff") if ready >= 1.0 else Color("4a6a86"))
+	draw_string_outline(font, Vector2(left + 252, 108), "U  PARRY", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 6, Color("1a0508"))
+	draw_string(font, Vector2(left + 252, 108), "U  PARRY", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("8fe0ff") if ready >= 1.0 else Color("6d7f92"))
 	for i in arena.p1.heals:
 		draw_texture_rect(LOAF, Rect2(size.x * 0.03 + i * 60, 92, 54, 27), false)
 

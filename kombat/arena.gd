@@ -5,25 +5,32 @@ const Fighter := preload("res://kombat/fighter.gd")
 const Stage := preload("res://kombat/stage.gd")
 const Hud := preload("res://kombat/hud.gd")
 const Sfx := preload("res://kombat/sfx.gd")
+const DebugView := preload("res://kombat/debug.gd")
 const PX := Fighter.PX
 const ZOOM := 3.0
 const HALF_WIDTH := 6.5
 const MAX_GAP := 9.4   # Both fighters always fit on screen.
 const BODY := 0.72
 const FINISH_TIME := 480.0
-const MODES := ["Đứng yên", "Đỡ đòn", "Đánh trả"]
+const MODES := ["Đứng yên", "Đỡ đòn", "Đánh trả", "Khó"]
+## The hard foe rolls once per attack it sees: parry, guard, or get caught.
+const BOT_PARRY := 0.12
+const BOT_GUARD := 0.6
+const BOT_REST := [10, 28]   # Frames between its own attacks.
 const KEYS := {
 	"k_left": [KEY_A, KEY_LEFT, JOY_BUTTON_DPAD_LEFT], "k_right": [KEY_D, KEY_RIGHT, JOY_BUTTON_DPAD_RIGHT],
 	"k_jump": [KEY_W, KEY_UP, JOY_BUTTON_DPAD_UP], "k_crouch": [KEY_S, KEY_DOWN, JOY_BUTTON_DPAD_DOWN],
-	"k_punch": [KEY_U, KEY_KP_4, JOY_BUTTON_X], "k_heavy": [KEY_I, KEY_KP_5, JOY_BUTTON_Y], "k_cross": [KEY_J, KEY_KP_1, JOY_BUTTON_A],
-	"k_kick": [KEY_K, KEY_KP_2, JOY_BUTTON_B], "k_cancel": [KEY_O, KEY_KP_6, JOY_BUTTON_LEFT_STICK], "k_block": [KEY_L, KEY_KP_3, JOY_BUTTON_RIGHT_SHOULDER],
-	"k_beast": [KEY_H, KEY_KP_0, JOY_BUTTON_RIGHT_STICK],
+	"k_punch": [KEY_J, KEY_KP_1, JOY_BUTTON_X],
+	"k_kick": [KEY_K, KEY_KP_2, JOY_BUTTON_B], "k_cancel": [KEY_O, KEY_KP_6, JOY_BUTTON_LEFT_STICK], "k_parry": [KEY_U, KEY_KP_4, JOY_BUTTON_RIGHT_SHOULDER],
+	"k_beast": [KEY_I, KEY_KP_5, JOY_BUTTON_Y],
 	"k_help": [KEY_TAB, KEY_F1, JOY_BUTTON_BACK], "k_mode": [KEY_T, KEY_F2, JOY_BUTTON_LEFT_SHOULDER], "k_reset": [KEY_R, KEY_F5, JOY_BUTTON_START],
+	"k_debug": [KEY_F3, KEY_F4, JOY_BUTTON_RIGHT_STICK],
 }
 ## Button letters used by the move lists.
-const BUTTONS := {"U": "k_punch", "I": "k_heavy", "J": "k_cross", "K": "k_kick", "H": "k_beast", "O": "k_cancel"}
+const BUTTONS := {"J": "k_punch", "K": "k_kick", "I": "k_beast", "U": "k_parry", "O": "k_cancel"}
 
 static var dummy_mode := 0   # Kept between rounds.
+static var debug_on := false
 
 var p1: Fighter
 var dummy: Fighter
@@ -34,7 +41,9 @@ var camera := Camera2D.new()
 var phase := "intro"
 var phase_time := 0.0
 var hitstop := 0.0
-var struck: Fighter   # Shivers during hit-stop.
+var struck: Array[Fighter] = []   # Shiver during hit-stop.
+var running := true   # False on frames without a tick: hit-stop and the skipped ones of slow motion.
+var contacts: Array = []   # Blows of this tick, as arguments of _land.
 var kick := 0.0      # Camera knock along the blow, in pixels.
 var slowmo := 0.0
 var trauma := 0.0
@@ -42,8 +51,13 @@ var shot: Node2D
 var shot_dir := 1
 var shot_life := 0.0
 var bot_clock := 0
-## Tests replace this to script player one: returns [axis, buttons, guard].
+var bot_plan: Array = []   # Inputs for the next frames.
+var bot_wait := 30
+var bot_answer := ""
+var bot_seen := 0.0
+## Tests replace these to script the fighters: each returns [axis, buttons, guard].
 var player_input := _keyboard
+var foe_input := _bot
 
 
 func _ready() -> void:
@@ -79,6 +93,9 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.arena = self
 	layer.add_child(hud)
+	var debug := DebugView.new()
+	debug.arena = self
+	add_child(debug)
 	hud.announce("%s VS %s" % [p1.display_name, dummy.display_name], Color("fff2c8"))
 	play("gong", -2.0)
 
@@ -90,7 +107,7 @@ func _keyboard() -> Array:
 	for b: String in BUTTONS:
 		if Input.is_action_just_pressed(BUTTONS[b]):
 			buttons.append(b)
-	return [axis, buttons, Input.is_action_pressed("k_block")]
+	return [axis, buttons, false]   # Players guard by walking back.
 
 
 func controls_live() -> bool:
@@ -102,6 +119,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.help.visible = not hud.help.visible
 	elif event.is_action_pressed("k_mode"):
 		dummy_mode = (dummy_mode + 1) % MODES.size()
+	elif event.is_action_pressed("k_debug"):
+		debug_on = not debug_on
 	elif event.is_action_pressed("k_reset"):
 		get_tree().reload_current_scene()
 
@@ -109,19 +128,22 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(_delta: float) -> void:
 	if hud.help.visible:
 		return
-	var step := 1.0
+	# The fight only moves in whole ticks: slow motion runs one frame in three.
+	running = true
 	if hitstop > 0.0:
 		hitstop -= 1.0
-		step = 0.0
-		struck.shiver(hitstop)
+		running = false
+		for f in struck:
+			f.shiver(hitstop)
 	elif slowmo > 0.0:
 		slowmo -= 1.0
-		step = 0.3
+		running = fmod(slowmo, 3.0) == 0.0
+	var step := float(running)
 	p1.read.callv(player_input.call())
-	dummy.read.callv(_bot())
+	dummy.read.callv(foe_input.call())
 	phase_time += step
 	_flow()
-	if step > 0.0:
+	if running:
 		p1.tick(step)
 		dummy.tick(step)
 		_separate()
@@ -129,6 +151,7 @@ func _physics_process(_delta: float) -> void:
 		for pair: Array in [[p1, dummy], [dummy, p1]]:
 			_try_hit(pair[0], pair[1])
 		_fly_shot(step)
+		_apply_contacts()
 	_move_camera()
 
 
@@ -149,7 +172,11 @@ func _flow() -> void:
 		"fight":
 			if phase_time == 45.0:
 				hud.announcer.text = ""
-			if dummy.hp <= 0.0:
+			if dummy.hp <= 0.0 and p1.hp <= 0.0:
+				if not dummy.airborne():
+					dummy.play("down", 0)
+				_end("HÒA")
+			elif dummy.hp <= 0.0:
 				_set_phase("finish")
 				slowmo = 40.0
 				hud.announce("FINISH IT!", Color("ff2a2a"))
@@ -181,7 +208,7 @@ func beast_blast(who: Fighter) -> void:
 	sfx.duck()
 	shake(0.35)
 	if absf(who.foe.pos.x - who.pos.x) < 2.0 and who.foe.can_be_hit():
-		_land(who, who.foe, Fighter.Moves.MORPH_BLAST, who.foe.pos + Vector2(0, 0.9), true)
+		_touch(who, who.foe, Fighter.Moves.MORPH_BLAST, who.foe.pos + Vector2(0, 0.9), true)
 
 
 func start_fatality(killer: Fighter) -> void:
@@ -239,10 +266,64 @@ func _bot() -> Array:
 		# Guards the height the player attacks from, except overheads.
 		var low: bool = p1.move.get("type", "") == "low"
 		return [Vector2i(0, -1 if low else 0), [], true]
+	if dummy_mode == 3:
+		return _hard_bot(gap)
 	if absf(gap) > 1.15:
 		return [Vector2i(int(signf(gap)), 0), [], false]
 	if bot_clock % 55 == 0:
-		return [Vector2i(0, -int(randf() < 0.3)), [["J", "K", "J"].pick_random()], false]
+		return [Vector2i(0, -int(randf() < 0.3)), [["J", "K"].pick_random()], false]
+	return [Vector2i.ZERO, [], false]
+
+
+## Plays with the same buttons and rules as a person.
+func _hard_bot(gap: float) -> Array:
+	if not running:
+		return [dummy.axis, [], dummy.forced_guard]
+	var near := absf(gap)
+	var toward := Vector2i(1 if gap > 0.0 else -1, 0)
+	var shot_near := p1.shot_out and shot and absf(shot.position.x / PX - dummy.pos.x) < 1.6
+	var threat: bool = shot_near or (p1.state == "attack" and p1.move.ac > 0 and p1.move_phase() != "recovery" and near < 3.0)
+	if not threat:
+		bot_answer = ""
+	elif bot_answer == "" or (p1.t < bot_seen and not shot_near):
+		var roll := randf()
+		bot_answer = "parry" if roll < BOT_PARRY and dummy.parry_wait == 0 else ("guard" if roll < BOT_PARRY + BOT_GUARD else "caught")
+	bot_seen = p1.t
+	if threat and dummy.state != "attack":
+		if bot_answer == "parry":
+			var now: bool = absf(shot.position.x / PX - dummy.pos.x) < 0.9 if shot_near else p1.t >= p1.move.su - 4
+			return [Vector2i.ZERO, ["U"] if now else [], false]
+		if bot_answer == "guard":
+			bot_plan.clear()
+			return [Vector2i(0, -1 if p1.move.get("type", "") == "low" else 0), [], true]
+	if not bot_plan.is_empty():
+		return bot_plan.pop_front()
+	if dummy.state == "attack":
+		# Finishes a combo that hit, seldom one that was guarded.
+		if dummy.landed and dummy.move.has("chain") and dummy.queued.is_empty() and (p1.state != "guard" or randf() < 0.05):
+			var next: String = dummy.move.chain.keys().pick_random()
+			return [Vector2i(0, -1) if next.length() > 1 else Vector2i.ZERO, [next.right(1)], false]
+		return [Vector2i.ZERO, [], false]
+	if dummy.state == "sprint":
+		return [toward, [["J", "K"].pick_random()] if near < 2.2 else [], false]
+	if not dummy.state in Fighter.NEUTRAL or not p1.can_be_hit():
+		return [Vector2i.ZERO, [], false]
+	if p1.move_phase() == "recovery" and near < 1.6:
+		return [Vector2i.ZERO, ["J"], false]   # Punishes a miss.
+	bot_wait -= 1
+	if near > 3.2 and bot_wait <= 0:
+		bot_wait = randi_range(30, 70)
+		if randf() < 0.6:
+			bot_plan = [[Vector2i.ZERO, [], false], [toward, [], false], [Vector2i.ZERO, [], false], [toward, [], false], [toward, [], false]]
+		else:
+			bot_plan = [[Vector2i(0, -1), [], false], [Vector2i.ZERO, [], false], [toward, ["J"], false]]
+		return bot_plan.pop_front()
+	if near > 1.25:
+		return [toward, [], false]
+	if bot_wait <= 0:
+		bot_wait = randi_range(BOT_REST[0], BOT_REST[1])
+		var low := randf() < 0.3
+		return [Vector2i(0, -1) if low else toward * [0, 0, 1, -1].pick_random(), [["J", "J", "K"].pick_random()], false]
 	return [Vector2i.ZERO, [], false]
 
 
@@ -280,26 +361,50 @@ func _leash() -> void:
 func _try_hit(a: Fighter, b: Fighter) -> void:
 	if not a.attack_ready() or not b.can_be_hit():
 		return
-	var ahead := (b.pos.x - a.pos.x) * a.facing
-	var behind: float = -a.move.reach if a.move.has("ghost") or a.move.has("wide") else -0.3
-	var low: float = a.pos.y + a.move.y[0]
-	var high: float = a.pos.y + a.move.y[1]
-	if ahead > a.move.reach or ahead < behind or low > b.pos.y + b.height() or high < b.pos.y:
+	var box := a.hitbox()
+	if not box.intersects(b.hurtbox(), true):
 		return
 	a.hit_index += 1
 	a.landed = true
-	var point := Vector2(lerpf(a.pos.x, b.pos.x, 0.75), clampf((low + high) / 2, b.pos.y + 0.2, b.pos.y + 1.5))
-	_land(a, b, a.move, point, a.hit_index >= a.move.get("hits", 1))
+	var point := Vector2(lerpf(a.pos.x, b.pos.x, 0.75), clampf(box.get_center().y, b.pos.y + 0.2, b.pos.y + 1.5))
+	_touch(a, b, a.move, point, a.hit_index >= a.move.get("hits", 1))
 
 
-func _land(a: Fighter, b: Fighter, m: Dictionary, point: Vector2, last_hit: bool) -> void:
-	var result := b.receive(m, a, last_hit)
-	struck = b
+## Notes a blow. Nothing changes until every blow of the tick is known, so two can land at once.
+func _touch(a: Fighter, b: Fighter, m: Dictionary, point: Vector2, last_hit: bool) -> void:
+	contacts.append([a, b, m, point, last_hit, b.move_phase() in ["startup", "active"]])
+
+
+func _apply_contacts() -> void:
+	if contacts.is_empty():
+		return
+	struck.clear()
+	for contact: Array in contacts:
+		_land.callv(contact)
+	contacts.clear()
+
+
+func _land(a: Fighter, b: Fighter, m: Dictionary, point: Vector2, last_hit: bool, counter: bool) -> void:
+	var result := b.receive(m, a, last_hit, counter)
+	struck.append(b)
 	var dir := signf(b.pos.x - a.pos.x)
+	if result == "parried":
+		burst(point, "sparks", 24)
+		_flash(point, 0, -dir, 1, Color(0.45, 0.85, 1.6))   # Blue, so it never reads as a hit.
+		play("clang", 2.0, 1.35)
+		play("hit", 0.0, 0.8)
+		sfx.duck()
+		hitstop = maxf(hitstop, 12.0)
+		kick = -dir * 4.0
+		show_move(b, "PARRY!")
+		if not m.has("shot"):
+			struck[-1] = a
+			a.stagger(dir)
+		return
 	if result == "blocked":
 		burst(point, "sparks", 8)
 		play("clang", -4.0, randf_range(0.95, 1.1))
-		hitstop = 5.0
+		hitstop = maxf(hitstop, 5.0)
 		kick = dir * 2.0
 		return
 	var heavy := m.has("heavy")
@@ -318,7 +423,7 @@ func _land(a: Fighter, b: Fighter, m: Dictionary, point: Vector2, last_hit: bool
 		camera.zoom *= 1.04
 	else:
 		play("hit", -3.0 if m.has("cut") else 1.0, pitch)
-	hitstop = 13.0 if heavy else 7.0
+	hitstop = maxf(hitstop, m.stop)
 	shake(0.32 if heavy else 0.1)
 	kick = dir * (7.0 if heavy else 2.5)
 	if b.combo > 1 and b == dummy:
@@ -357,14 +462,33 @@ func _fly_shot(step: float) -> void:
 		# Quarter turns keep the pixels square.
 		shot.rotation = floorf(shot_life / 5.0) * PI / 2 * shot_dir
 	var at := Vector2(shot.position.x, -shot.position.y) / PX
-	var hit: bool = absf(at.x - target.pos.x) < 0.45 and target.can_be_hit() \
-		and at.y < target.pos.y + target.height() and at.y > target.pos.y - 0.1
+	var hit: bool = target.can_be_hit() and shot_box().intersects(target.hurtbox(), true)
 	if hit:
-		_land(thrower, target, thrower.kit.moves.throw, at, true)
+		_touch(thrower, target, thrower.kit.moves.throw, at, true)
 	if hit or shot_life > 75.0:
 		shot.queue_free()
 		shot = null
 		thrower.shot_out = false
+
+
+func shot_box() -> Rect2:
+	return Rect2(shot.position.x / PX - 0.2, -shot.position.y / PX, 0.4, 0.1)
+
+
+## A fading copy of the fighter, left behind by fast moves.
+func ghost(who: Fighter) -> void:
+	var copy := Sprite2D.new()
+	copy.texture = who.sprite.sprite_frames.get_frame_texture(who.sprite.animation, who.sprite.frame)
+	copy.centered = false
+	copy.offset = who.sprite.offset
+	copy.position = who.position
+	copy.scale.x = who.scale.x
+	copy.modulate = Color(who.kit.slash) * Color(0.7, 0.6, 1.0, 0.45)
+	add_child(copy)
+	move_child(copy, dummy.get_index())
+	var tween := create_tween()
+	tween.tween_property(copy, "modulate:a", 0.0, 0.16)
+	tween.tween_callback(copy.queue_free)
 
 
 func show_move(who: Fighter, text: String) -> void:
@@ -416,7 +540,7 @@ func burst(at: Vector2, kind: String, amount: int) -> void:
 
 
 ## kind: 0 light, 1 heavy, 2 cut (the rows of spark.png).
-func _flash(at: Vector2, kind: int, dir: float, size := 1) -> void:
+func _flash(at: Vector2, kind: int, dir: float, size := 1, tint := Color.WHITE) -> void:
 	var spark := Sprite2D.new()
 	spark.texture = load("res://kombat/art/spark.png")
 	spark.hframes = 5
@@ -424,6 +548,7 @@ func _flash(at: Vector2, kind: int, dir: float, size := 1) -> void:
 	spark.frame = kind * 5
 	spark.flip_h = dir < 0.0
 	spark.scale = Vector2.ONE * size
+	spark.modulate = tint
 	spark.position = (Vector2(at.x, -at.y) * PX).round()
 	add_child(spark)
 	var tween := create_tween()
